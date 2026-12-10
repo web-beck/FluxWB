@@ -1,0 +1,148 @@
+use rusqlite::{Connection, OptionalExtension};
+use serde::{Deserialize, Serialize};
+use tauri::State;
+
+use crate::db::Db;
+use crate::error::{AppError, AppResult};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    Dark,
+    Light,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Channel {
+    Release,
+    Beta,
+    Alpha,
+}
+
+/// Unknown or missing fields fall back to defaults, so older saved settings keep loading.
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct Settings {
+    pub theme: Theme,
+    pub download_concurrency: u8,
+    pub allowed_channels: Vec<Channel>,
+    pub auto_check_on_launch: bool,
+    /// 0 = no scheduled checks.
+    pub auto_check_hours: u32,
+}
+
+impl Default for Settings {
+    fn default() -> Self {
+        Self {
+            theme: Theme::Dark,
+            download_concurrency: 4,
+            allowed_channels: vec![Channel::Release],
+            auto_check_on_launch: false,
+            auto_check_hours: 0,
+        }
+    }
+}
+
+impl Settings {
+    fn validate(&self) -> AppResult<()> {
+        if !(1..=16).contains(&self.download_concurrency) {
+            return Err(AppError::Invalid(
+                "Download concurrency must be 1–16".into(),
+            ));
+        }
+        if self.allowed_channels.is_empty() {
+            return Err(AppError::Invalid(
+                "Allow at least one release channel".into(),
+            ));
+        }
+        Ok(())
+    }
+}
+
+const KEY: &str = "settings";
+
+pub fn load(conn: &Connection) -> AppResult<Settings> {
+    let raw: Option<String> = conn
+        .query_row("SELECT value FROM kv WHERE key = ?1", [KEY], |r| r.get(0))
+        .optional()?;
+    Ok(match raw {
+        Some(s) => serde_json::from_str(&s)?,
+        None => Settings::default(),
+    })
+}
+
+pub fn save(conn: &Connection, settings: &Settings) -> AppResult<()> {
+    settings.validate()?;
+    conn.execute(
+        "INSERT INTO kv (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (KEY, serde_json::to_string(settings)?),
+    )?;
+    Ok(())
+}
+
+#[tauri::command]
+pub fn get_settings(db: State<Db>) -> AppResult<Settings> {
+    load(&db.0.lock().unwrap())
+}
+
+#[tauri::command]
+pub fn save_settings(db: State<Db>, settings: Settings) -> AppResult<Settings> {
+    save(&db.0.lock().unwrap(), &settings)?;
+    Ok(settings)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn defaults_then_roundtrip() {
+        let conn = crate::db::memory();
+        assert_eq!(load(&conn).unwrap(), Settings::default());
+        let s = Settings {
+            theme: Theme::Light,
+            allowed_channels: vec![Channel::Release, Channel::Beta],
+            ..Default::default()
+        };
+        save(&conn, &s).unwrap();
+        assert_eq!(load(&conn).unwrap(), s);
+    }
+
+    #[test]
+    fn rejects_invalid() {
+        let conn = crate::db::memory();
+        assert!(
+            save(
+                &conn,
+                &Settings {
+                    download_concurrency: 0,
+                    ..Default::default()
+                }
+            )
+            .is_err()
+        );
+        assert!(
+            save(
+                &conn,
+                &Settings {
+                    allowed_channels: vec![],
+                    ..Default::default()
+                }
+            )
+            .is_err()
+        );
+    }
+
+    #[test]
+    fn partial_json_uses_defaults() {
+        let s: Settings = serde_json::from_str(r#"{"theme":"light"}"#).unwrap();
+        assert_eq!(
+            s,
+            Settings {
+                theme: Theme::Light,
+                ..Default::default()
+            }
+        );
+    }
+}

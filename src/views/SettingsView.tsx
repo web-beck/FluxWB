@@ -1,0 +1,289 @@
+import { useState, type ReactNode } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { ask, open } from "@tauri-apps/plugin-dialog";
+import { openUrl } from "@tauri-apps/plugin-opener";
+import { api, type Channel, type SecretName, type Settings } from "../lib/api";
+import { t, type MessageKey } from "../lib/i18n";
+import { useSaveSettings, useSettings } from "../hooks/useSettings";
+
+const CHANNELS: Channel[] = ["release", "beta", "alpha"];
+const SCHEDULES = [0, 6, 12, 24];
+
+export function SettingsView() {
+  const { data: settings } = useSettings();
+  const save = useSaveSettings();
+  if (!settings) return null;
+
+  const update = (patch: Partial<Settings>) => save.mutate({ ...settings, ...patch });
+  const toggleChannel = (c: Channel) =>
+    update({
+      allowedChannels: settings.allowedChannels.includes(c)
+        ? settings.allowedChannels.filter((x) => x !== c)
+        : CHANNELS.filter((x) => x === c || settings.allowedChannels.includes(x)),
+    });
+
+  return (
+    <div className="mx-auto max-w-2xl space-y-8 px-6 py-8">
+      <h2 className="text-xl font-semibold">{t("nav.settings")}</h2>
+      {save.error && <ErrorText>{String(save.error)}</ErrorText>}
+
+      <Section title="settings.appearance">
+        <Row label={t("settings.theme")}>
+          <div role="radiogroup" aria-label={t("settings.theme")} className="flex rounded-md bg-raised p-0.5">
+            {(["dark", "light"] as const).map((theme) => (
+              <button
+                key={theme}
+                type="button"
+                role="radio"
+                aria-checked={settings.theme === theme}
+                onClick={() => update({ theme })}
+                className={`rounded px-3 py-1 text-sm ${
+                  settings.theme === theme ? "bg-surface font-medium shadow-sm" : "text-muted hover:text-fg"
+                }`}
+              >
+                {t(`settings.theme.${theme}`)}
+              </button>
+            ))}
+          </div>
+        </Row>
+      </Section>
+
+      <Section title="settings.updates">
+        <Row label={t("settings.channels")} hint={t("settings.channels.hint")}>
+          <div className="flex gap-4">
+            {CHANNELS.map((c) => (
+              <label key={c} className="flex items-center gap-1.5 text-sm">
+                <input
+                  type="checkbox"
+                  checked={settings.allowedChannels.includes(c)}
+                  // The last allowed channel can't be removed.
+                  disabled={settings.allowedChannels.length === 1 && settings.allowedChannels[0] === c}
+                  onChange={() => toggleChannel(c)}
+                  className="accent-accent"
+                />
+                {t(`settings.channel.${c}`)}
+              </label>
+            ))}
+          </div>
+        </Row>
+        <Row label={t("settings.autoLaunch")}>
+          <input
+            type="checkbox"
+            aria-label={t("settings.autoLaunch")}
+            checked={settings.autoCheckOnLaunch}
+            onChange={(e) => update({ autoCheckOnLaunch: e.target.checked })}
+            className="size-4 accent-accent"
+          />
+        </Row>
+        <Row label={t("settings.schedule")}>
+          <select
+            aria-label={t("settings.schedule")}
+            value={settings.autoCheckHours}
+            onChange={(e) => update({ autoCheckHours: Number(e.target.value) })}
+            className="rounded-md border border-line bg-bg px-2 py-1 text-sm"
+          >
+            {SCHEDULES.map((h) => (
+              <option key={h} value={h}>
+                {h === 0 ? t("settings.schedule.off") : t("settings.schedule.hours", { n: h })}
+              </option>
+            ))}
+          </select>
+        </Row>
+      </Section>
+
+      <Section title="settings.downloads">
+        <Row label={t("settings.concurrency")}>
+          <input
+            type="number"
+            min={1}
+            max={16}
+            aria-label={t("settings.concurrency")}
+            value={settings.downloadConcurrency}
+            onChange={(e) => {
+              const n = Number(e.target.value);
+              if (Number.isInteger(n) && n >= 1 && n <= 16) update({ downloadConcurrency: n });
+            }}
+            className="w-20 rounded-md border border-line bg-bg px-2 py-1 text-sm"
+          />
+        </Row>
+      </Section>
+
+      <Section title="settings.keys" hint="settings.keys.hint">
+        <KeyRow
+          name="curseforge"
+          label="settings.key.curseforge"
+          help="settings.key.curseforge.help"
+          url="https://console.curseforge.com/"
+        />
+        <KeyRow name="github" label="settings.key.github" help="settings.key.github.help" />
+      </Section>
+
+      <Section title="settings.storage">
+        <DataDirRow />
+      </Section>
+    </div>
+  );
+}
+
+function KeyRow({
+  name,
+  label,
+  help,
+  url,
+}: {
+  name: SecretName;
+  label: MessageKey;
+  help: MessageKey;
+  url?: string;
+}) {
+  const qc = useQueryClient();
+  const status = useQuery({ queryKey: ["secrets"], queryFn: api.secretStatus });
+  const [value, setValue] = useState("");
+  const done = () => {
+    setValue("");
+    return qc.invalidateQueries({ queryKey: ["secrets"] });
+  };
+  const set = useMutation({ mutationFn: () => api.setSecret(name, value), onSuccess: done });
+  const clear = useMutation({ mutationFn: () => api.clearSecret(name), onSuccess: done });
+  const saved = status.data?.[name];
+  const error = status.error ?? set.error ?? clear.error;
+
+  return (
+    <div className="space-y-2 py-3">
+      <div className="flex items-center justify-between">
+        <span className="text-sm">{t(label)}</span>
+        <span className={`text-xs ${saved ? "text-accent" : "text-muted"}`}>
+          {saved ? t("settings.key.saved") : t("settings.key.notSet")}
+        </span>
+      </div>
+      <form
+        className="flex gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (value.trim()) set.mutate();
+        }}
+      >
+        <input
+          type="password"
+          autoComplete="off"
+          value={value}
+          onChange={(e) => setValue(e.target.value)}
+          placeholder={t("settings.key.placeholder")}
+          aria-label={t(label)}
+          className="min-w-0 flex-1 rounded-md border border-line bg-bg px-3 py-1.5 text-sm placeholder:text-muted"
+        />
+        <button
+          type="submit"
+          disabled={!value.trim() || set.isPending}
+          className="rounded-md bg-accent px-3 py-1.5 text-sm font-medium text-accent-fg disabled:opacity-40"
+        >
+          {t("action.save")}
+        </button>
+        {saved && (
+          <button
+            type="button"
+            onClick={() => clear.mutate()}
+            className="rounded-md border border-line px-3 py-1.5 text-sm text-muted hover:text-fg"
+          >
+            {t("action.clear")}
+          </button>
+        )}
+      </form>
+      {url ? (
+        <button type="button" onClick={() => openUrl(url)} className="text-xs text-accent hover:underline">
+          {t(help)}
+        </button>
+      ) : (
+        <p className="text-xs text-muted">{t(help)}</p>
+      )}
+      {error && <ErrorText>{String(error)}</ErrorText>}
+    </div>
+  );
+}
+
+function DataDirRow() {
+  const dir = useQuery({ queryKey: ["dataDir"], queryFn: api.getDataDir });
+  const move = useMutation({
+    mutationFn: async (path: string | null) => {
+      const target = path ?? dir.data?.default ?? "";
+      if (await ask(t("settings.dataDir.confirm", { path: target }), { kind: "warning" })) {
+        await api.moveDataDir(path);
+      }
+    },
+  });
+  if (!dir.data) return null;
+  const isDefault = dir.data.current === dir.data.default;
+
+  const choose = async () => {
+    const picked = await open({ directory: true, defaultPath: dir.data?.current });
+    if (typeof picked === "string") move.mutate(picked);
+  };
+
+  return (
+    <div className="space-y-2 py-3">
+      <span className="text-sm">{t("settings.dataDir")}</span>
+      <p className="text-xs text-muted">{t("settings.dataDir.hint")}</p>
+      {dir.data.fallback && <ErrorText>{t("settings.dataDir.fallback")}</ErrorText>}
+      <div className="flex items-center gap-2">
+        <code
+          className="min-w-0 flex-1 truncate rounded-md bg-raised px-3 py-1.5 text-xs"
+          title={dir.data.current}
+        >
+          {dir.data.current}{" "}
+          {isDefault && <span className="text-muted">{t("settings.dataDir.default")}</span>}
+        </code>
+        <button
+          type="button"
+          onClick={choose}
+          disabled={move.isPending}
+          className="rounded-md border border-line px-3 py-1.5 text-sm hover:bg-raised disabled:opacity-40"
+        >
+          {t("settings.dataDir.change")}
+        </button>
+        {!isDefault && (
+          <button
+            type="button"
+            onClick={() => move.mutate(null)}
+            disabled={move.isPending}
+            className="rounded-md border border-line px-3 py-1.5 text-sm text-muted hover:text-fg disabled:opacity-40"
+          >
+            {t("settings.dataDir.reset")}
+          </button>
+        )}
+      </div>
+      {move.error && <ErrorText>{String(move.error)}</ErrorText>}
+    </div>
+  );
+}
+
+function Section({ title, hint, children }: { title: MessageKey; hint?: MessageKey; children: ReactNode }) {
+  return (
+    <section>
+      <h3 className="text-xs font-semibold tracking-wide text-muted uppercase">{t(title)}</h3>
+      {hint && <p className="mt-1 text-xs text-muted">{t(hint)}</p>}
+      <div className="mt-2 divide-y divide-line rounded-lg border border-line bg-surface px-4">
+        {children}
+      </div>
+    </section>
+  );
+}
+
+function Row({ label, hint, children }: { label: string; hint?: string; children: ReactNode }) {
+  return (
+    <div className="flex items-center justify-between gap-6 py-3">
+      <div>
+        <div className="text-sm">{label}</div>
+        {hint && <div className="mt-0.5 text-xs text-muted">{hint}</div>}
+      </div>
+      {children}
+    </div>
+  );
+}
+
+function ErrorText({ children }: { children: ReactNode }) {
+  return (
+    <p role="alert" className="text-xs text-danger">
+      {children}
+    </p>
+  );
+}
