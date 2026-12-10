@@ -18,11 +18,27 @@ use std::sync::Mutex;
 
 use tauri::Manager;
 
+/// The webview only ever shows the app itself. Links in mod pages open in the system
+/// browser from the UI; this refuses anything that would navigate the window away.
+fn is_app_url(url: &tauri::Url) -> bool {
+    match url.host_str() {
+        _ if url.scheme() == "tauri" || url.scheme() == "about" => true,
+        Some("tauri.localhost") => true,
+        Some("localhost") => cfg!(debug_assertions), // the dev server
+        _ => false,
+    }
+}
+
 #[cfg_attr(mobile, tauri::mobile_entry_point)]
 pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(
+            tauri::plugin::Builder::<tauri::Wry>::new("nav-guard")
+                .on_navigation(|_, url| is_app_url(url))
+                .build(),
+        )
         .setup(|app| {
             // FLUXWB_DATA_DIR runs a separate copy with its own data (tests, QA).
             let default = match std::env::var_os("FLUXWB_DATA_DIR") {
@@ -73,4 +89,17 @@ pub fn run() {
         ])
         .run(tauri::generate_context!())
         .expect("error while running FluxWB");
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn only_app_urls_navigate() {
+        let ok = |u: &str| super::is_app_url(&u.parse().unwrap());
+        assert!(ok("http://tauri.localhost/index.html"));
+        assert!(ok("tauri://localhost/"));
+        assert!(!ok("https://evil.example/"));
+        assert!(!ok("http://tauri.localhost.evil.example/"));
+        assert!(!ok("file:///C:/Windows/"));
+    }
 }

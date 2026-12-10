@@ -12,14 +12,16 @@ export function Markdown({ source, className = "" }: { source: string; className
   const html = useMemo(
     () =>
       DOMPurify.sanitize(marked.parse(source, { async: false, gfm: true }), {
-        FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select"],
+        FORBID_TAGS: ["style", "form", "input", "button", "textarea", "select", "area", "map", "base"],
         FORBID_ATTR: ["style"],
       }),
     [source],
   );
 
+  // Any click on anything with an href (incl. middle-click) is routed here; the webview
+  // itself never navigates (the backend also refuses navigation off the app).
   const onClick = (e: MouseEvent<HTMLDivElement>) => {
-    const a = (e.target as HTMLElement).closest("a");
+    const a = (e.target as Element).closest("[href]");
     if (!a) return;
     e.preventDefault();
     const href = a.getAttribute("href") ?? "";
@@ -28,6 +30,11 @@ export function Markdown({ source, className = "" }: { source: string; className
 
   // Only routes clicks on links, which are keyboard-focusable themselves (Enter fires click).
   return (
-    <div className={`markdown ${className}`} onClick={onClick} dangerouslySetInnerHTML={{ __html: html }} />
+    <div
+      className={`markdown ${className}`}
+      onClick={onClick}
+      onAuxClick={onClick}
+      dangerouslySetInnerHTML={{ __html: html }}
+    />
   );
 }
