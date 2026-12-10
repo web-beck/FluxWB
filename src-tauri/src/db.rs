@@ -2,10 +2,18 @@ use std::path::Path;
 use std::sync::Mutex;
 
 use rusqlite::Connection;
+use tauri::{AppHandle, Manager};
 
 use crate::error::AppResult;
 
 pub struct Db(pub Mutex<Connection>);
+
+/// Runs `f` with the database locked; the lock is released before any `.await`.
+pub fn with<T>(app: &AppHandle, f: impl FnOnce(&Connection) -> T) -> T {
+    let db = app.state::<Db>();
+    let conn = db.0.lock().unwrap();
+    f(&conn)
+}
 
 /// Each entry upgrades the schema by one version; never edit a shipped entry, append a new one.
 const MIGRATIONS: &[&str] = &[
@@ -15,6 +23,22 @@ const MIGRATIONS: &[&str] = &[
         path TEXT NOT NULL UNIQUE,
         meta TEXT NOT NULL,
         meta_locked INTEGER NOT NULL DEFAULT 0
+    );",
+    // Hashes and jar metadata per file path, reused while size and mtime are unchanged.
+    "CREATE TABLE file_cache (
+        path TEXT PRIMARY KEY,
+        size INTEGER NOT NULL,
+        mtime INTEGER NOT NULL,
+        sha1 TEXT NOT NULL,
+        sha512 TEXT NOT NULL,
+        fingerprint INTEGER NOT NULL,
+        jar TEXT
+    );
+    -- What a content source knows about a file hash; remote is NULL when unknown.
+    CREATE TABLE remote_cache (
+        sha1 TEXT PRIMARY KEY,
+        remote TEXT,
+        checked_at INTEGER NOT NULL
     );",
 ];
 

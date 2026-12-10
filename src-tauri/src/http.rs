@@ -10,7 +10,8 @@ use serde::de::DeserializeOwned;
 use crate::error::{AppError, AppResult};
 
 // shortcut: no contact URL yet; add the public repo URL once the project has one.
-pub const USER_AGENT: &str = concat!("FluxWB/", env!("CARGO_PKG_VERSION"), " (desktop Minecraft mod manager)");
+pub const USER_AGENT: &str =
+    concat!("FluxWB/", env!("CARGO_PKG_VERSION"), " (desktop Minecraft mod manager)");
 
 pub static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
     reqwest::Client::builder()

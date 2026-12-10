@@ -1,9 +1,13 @@
+mod content;
 mod datadir;
 mod db;
 mod error;
+mod http;
 mod instances;
+mod jobs;
 mod secrets;
 mod settings;
+mod sources;
 mod util;
 
 use std::sync::Mutex;
@@ -22,6 +26,7 @@ pub fn run() {
             let conn = db::open(&dir.current.join(datadir::DB_FILE))?;
             app.manage(db::Db(Mutex::new(conn)));
             app.manage(dir);
+            app.manage(jobs::Jobs::default());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -38,6 +43,10 @@ pub fn run() {
             instances::update_instance,
             instances::redetect_instance,
             instances::remove_instance,
+            content::list_content,
+            content::set_content_enabled,
+            content::trash_content,
+            jobs::cancel_job,
         ])
         .run(tauri::generate_context!())
         .expect("error while running FluxWB");

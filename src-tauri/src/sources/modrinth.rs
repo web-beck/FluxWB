@@ -1,3 +1,5 @@
+#![allow(dead_code)] // shortcut: endpoints for milestones 4-5 land before their callers; remove once used.
+
 //! Modrinth API v2 client (https://docs.modrinth.com/api/).
 
 use std::collections::HashMap;
@@ -113,7 +115,9 @@ pub async fn versions_by_hash(sha1s: &[String]) -> AppResult<HashMap<String, Ver
     let mut out = HashMap::new();
     for chunk in sha1s.chunks(BATCH * 5) {
         let body = json!({ "hashes": chunk, "algorithm": "sha1" });
-        out.extend(json::<HashMap<String, Version>>(CLIENT.post(format!("{API}/version_files")).json(&body)).await?);
+        out.extend(
+            json::<HashMap<String, Version>>(CLIENT.post(format!("{API}/version_files")).json(&body)).await?,
+        );
     }
     Ok(out)
 }
@@ -129,7 +133,8 @@ pub async fn latest_by_hash(
     for chunk in sha1s.chunks(BATCH * 5) {
         let body = json!({ "hashes": chunk, "algorithm": "sha1", "loaders": loaders, "game_versions": game_versions });
         out.extend(
-            json::<HashMap<String, Version>>(CLIENT.post(format!("{API}/version_files/update")).json(&body)).await?,
+            json::<HashMap<String, Version>>(CLIENT.post(format!("{API}/version_files/update")).json(&body))
+                .await?,
         );
     }
     Ok(out)
@@ -149,7 +154,11 @@ pub async fn project(id_or_slug: &str) -> AppResult<Project> {
 }
 
 /// A project's versions, newest first, optionally filtered by loader and game version.
-pub async fn project_versions(id: &str, loaders: &[String], game_versions: &[String]) -> AppResult<Vec<Version>> {
+pub async fn project_versions(
+    id: &str,
+    loaders: &[String],
+    game_versions: &[String],
+) -> AppResult<Vec<Version>> {
     let mut q = Vec::new();
     if !loaders.is_empty() {
         q.push(("loaders", serde_json::to_string(loaders)?));
@@ -174,7 +183,8 @@ pub async fn team_owners(team_ids: &[String]) -> AppResult<HashMap<String, Strin
     let mut out = HashMap::new();
     for chunk in team_ids.chunks(BATCH) {
         let ids = serde_json::to_string(chunk)?;
-        let teams: Vec<Vec<TeamMember>> = json(CLIENT.get(format!("{API}/teams")).query(&[("ids", ids)])).await?;
+        let teams: Vec<Vec<TeamMember>> =
+            json(CLIENT.get(format!("{API}/teams")).query(&[("ids", ids)])).await?;
         for team in teams {
             if let Some(m) = team.iter().find(|m| m.role.eq_ignore_ascii_case("owner")).or(team.first()) {
                 out.insert(m.team_id.clone(), m.user.username.clone());
@@ -223,7 +233,13 @@ pub struct SearchResults {
 }
 
 /// `facets` is Modrinth's AND-of-ORs list, e.g. `[["project_type:mod"], ["versions:26.4"]]`.
-pub async fn search(query: &str, facets: &[Vec<String>], index: &str, offset: u32, limit: u32) -> AppResult<SearchResults> {
+pub async fn search(
+    query: &str,
+    facets: &[Vec<String>],
+    index: &str,
+    offset: u32,
+    limit: u32,
+) -> AppResult<SearchResults> {
     let q = [
         ("query", query.to_string()),
         ("facets", serde_json::to_string(facets)?),

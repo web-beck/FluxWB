@@ -75,7 +75,9 @@ pub fn read(bytes: &[u8]) -> Option<JarMeta> {
         let i = quilt(&v, &mut m, fill);
         icon = icon.or(i);
     }
-    for (file, loader) in [("META-INF/neoforge.mods.toml", Loader::NeoForge), ("META-INF/mods.toml", Loader::Forge)] {
+    for (file, loader) in
+        [("META-INF/neoforge.mods.toml", Loader::NeoForge), ("META-INF/mods.toml", Loader::Forge)]
+    {
         if let Some(t) = toml_file(&mut zip, file) {
             m.loaders.push(loader);
             let fill = m.id.is_none();
@@ -149,7 +151,8 @@ fn quilt(v: &Value, m: &mut JarMeta, fill: bool) -> Option<String> {
             if id == "minecraft" {
                 m.minecraft = m.minecraft.take().or_else(|| ranges(&d["versions"]));
             }
-            let kind = if kind == DepKind::Required && d["optional"] == true { DepKind::Optional } else { kind };
+            let kind =
+                if kind == DepKind::Required && d["optional"] == true { DepKind::Optional } else { kind };
             push_dep(m, &id, kind);
         }
     }
@@ -157,8 +160,11 @@ fn quilt(v: &Value, m: &mut JarMeta, fill: bool) -> Option<String> {
 }
 
 fn forge(t: &toml::Table, m: &mut JarMeta, fill: bool) -> Option<String> {
-    let first = t.get("mods").and_then(|v| v.as_array()).and_then(|a| a.first()).and_then(|v| v.as_table())?;
-    let text = |tab: &toml::Table, k: &str| tab.get(k).and_then(|v| v.as_str()).map(str::trim).filter(|v| !v.is_empty()).map(String::from);
+    let first =
+        t.get("mods").and_then(|v| v.as_array()).and_then(|a| a.first()).and_then(|v| v.as_table())?;
+    let text = |tab: &toml::Table, k: &str| {
+        tab.get(k).and_then(|v| v.as_str()).map(str::trim).filter(|v| !v.is_empty()).map(String::from)
+    };
     let mod_id = text(first, "modId");
     if fill {
         m.id = mod_id.clone();
@@ -207,7 +213,9 @@ fn icon_of(v: &Value) -> Option<String> {
 }
 
 fn ranges(v: &Value) -> Option<String> {
-    s(v).or_else(|| Some(list(v).iter().filter_map(s).collect::<Vec<_>>().join(" || ")).filter(|r| !r.is_empty()))
+    s(v).or_else(|| {
+        Some(list(v).iter().filter_map(s).collect::<Vec<_>>().join(" || ")).filter(|r| !r.is_empty())
+    })
 }
 
 fn manifest_version(zip: &mut Zip) -> Option<String> {
@@ -281,7 +289,10 @@ pub mod tests {
         let m = read(&j).unwrap();
         assert_eq!(m.loaders, vec![Loader::Fabric]);
         assert_eq!(m.id.as_deref(), Some("sodium"));
-        assert_eq!(m.description.as_deref(), Some("Fast rendering"));
+        assert_eq!(m.description.as_deref(), Some("Fast\nrendering"));
+        // A raw (unescaped) newline inside a string is invalid JSON, but common in real mods.
+        let sloppy = jar(&[("fabric.mod.json", "{\"id\":\"x\",\"description\":\"two\nlines\"}".as_bytes())]);
+        assert_eq!(read(&sloppy).unwrap().description.as_deref(), Some("two lines"));
         assert_eq!(m.authors, vec!["jellysquid", "IMS"]);
         assert_eq!(m.side, Some(Side::Client));
         assert_eq!(m.minecraft.as_deref(), Some("26.4 || 26.4.1"));
@@ -340,10 +351,10 @@ type="optional"
         assert_eq!(m.loaders, vec![Loader::NeoForge]);
         assert_eq!(m.version.as_deref(), Some("6.0.4"));
         assert_eq!(m.minecraft.as_deref(), Some("[1.21.1,1.22)"));
-        assert_eq!(m.dependencies.iter().map(|d| (d.id.as_str(), d.kind)).collect::<Vec<_>>(), vec![
-            ("flywheel", DepKind::Required),
-            ("jei", DepKind::Optional)
-        ]);
+        assert_eq!(
+            m.dependencies.iter().map(|d| (d.id.as_str(), d.kind)).collect::<Vec<_>>(),
+            vec![("flywheel", DepKind::Required), ("jei", DepKind::Optional)]
+        );
         assert!(m.icon.is_some());
     }
 
@@ -363,7 +374,10 @@ type="optional"
 
     #[test]
     fn legacy_mcmod_info() {
-        let j = jar(&[("mcmod.info", br#"[{"modid":"old","name":"Old Mod","version":"1.7.10-1","authorList":["A"]}]"#)]);
+        let j = jar(&[(
+            "mcmod.info",
+            br#"[{"modid":"old","name":"Old Mod","version":"1.7.10-1","authorList":["A"]}]"#,
+        )]);
         let m = read(&j).unwrap();
         assert_eq!((m.loaders[0], m.name.as_deref()), (Loader::Forge, Some("Old Mod")));
     }

@@ -103,6 +103,40 @@ fn save(conn: &Connection, id: i64, meta: &Meta, locked: bool) -> AppResult<()> 
     Ok(())
 }
 
+/// The instance's game folder, refusing one that has gone missing.
+pub fn path_of(conn: &Connection, id: i64) -> AppResult<PathBuf> {
+    let i = get(conn, id)?;
+    if i.missing {
+        return Err(AppError::Invalid(format!("The folder {} no longer exists", i.path.display())));
+    }
+    Ok(i.path)
+}
+
+/// Version, loader and name info for code outside this module.
+pub fn meta_of(conn: &Connection, id: i64) -> AppResult<Meta> {
+    Ok(get(conn, id)?.meta)
+}
+
+/// Fills an unknown version or loader with a value inferred from the mods. Never
+/// overrides a known value or one the user set by hand.
+pub fn fill_missing(conn: &Connection, id: i64, mc: Option<String>, loader: Option<Loader>) -> AppResult<()> {
+    let i = get(conn, id)?;
+    if i.meta_locked {
+        return Ok(());
+    }
+    let mut meta = i.meta.clone();
+    if meta.mc_version.is_none() {
+        meta.mc_version = mc;
+    }
+    if meta.loader.is_none() {
+        meta.loader = loader;
+    }
+    if meta != i.meta {
+        save(conn, id, &meta, false)?;
+    }
+    Ok(())
+}
+
 fn bases(app: &AppHandle) -> AppResult<detect::Bases> {
     let p = app.path();
     Ok(detect::Bases { data: p.data_dir()?, home: p.home_dir()? })

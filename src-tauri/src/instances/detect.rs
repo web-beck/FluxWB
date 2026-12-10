@@ -12,7 +12,7 @@ use serde_json::Value;
 
 use crate::util::is_plain_file_name;
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Loader {
     Fabric,
@@ -23,7 +23,18 @@ pub enum Loader {
 }
 
 impl Loader {
-    fn parse(s: &str) -> Option<Self> {
+    /// The name Modrinth and CurseForge use for this loader.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Fabric => "fabric",
+            Self::Quilt => "quilt",
+            Self::Forge => "forge",
+            Self::NeoForge => "neoforge",
+            Self::Vanilla => "vanilla",
+        }
+    }
+
+    pub fn parse(s: &str) -> Option<Self> {
         match s.to_ascii_lowercase().as_str() {
             "fabric" => Some(Self::Fabric),
             "quilt" => Some(Self::Quilt),

@@ -34,6 +34,37 @@ pub fn is_local_path(p: &Path) -> bool {
     }
 }
 
+/// Refuses to touch an instance while Minecraft runs from it: the game holds its jars
+/// open, and swapping mods under a running game corrupts the session at best.
+pub fn ensure_minecraft_closed(dir: &Path) -> AppResult<()> {
+    if minecraft_running(dir) {
+        Err(AppError::Invalid(
+            "Minecraft is running from this instance. Close the game, then try again.".into(),
+        ))
+    } else {
+        Ok(())
+    }
+}
+
+/// A Java process whose working folder is `dir` or whose command line mentions it
+/// (launchers pass `--gameDir <dir>`).
+fn minecraft_running(dir: &Path) -> bool {
+    use sysinfo::{ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
+    let norm = |s: &str| if cfg!(windows) { s.to_lowercase().replace('/', "\\") } else { s.to_string() };
+    let needle = norm(&dir.to_string_lossy());
+    let Ok(mut sys) = System::new() else { return false };
+    sys.refresh_processes_specifics(
+        ProcessesToUpdate::All,
+        true,
+        ProcessRefreshKind::nothing().with_cmd(UpdateKind::Always).with_cwd(UpdateKind::Always),
+    );
+    sys.processes().values().any(|p| {
+        p.name().to_string_lossy().to_lowercase().starts_with("java")
+            && (p.cwd().is_some_and(|c| norm(&c.to_string_lossy()) == needle)
+                || p.cmd().iter().any(|a| norm(&a.to_string_lossy()).contains(&needle)))
+    })
+}
+
 /// `data:` URL for a small image, so the webview never needs file access.
 pub fn image_data_url(bytes: &[u8], file_name: &str) -> Option<String> {
     let ext = Path::new(file_name).extension()?.to_str()?.to_ascii_lowercase();
