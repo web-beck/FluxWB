@@ -99,7 +99,7 @@ impl Hit {
             author: m.authors.first().map(|a| a.name.clone()).unwrap_or_default(),
             icon_url: m.logo.as_ref().and_then(|l| l.thumbnail_url.clone()),
             downloads: m.download_count as u64,
-            follows: m.thumbs_up_count,
+            follows: m.thumbs_up_count.filter(|n| *n > 0),
             categories: m.categories.iter().map(|c| c.name.clone()).collect(),
             client_only: false,
             url: m.website(),
