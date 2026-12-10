@@ -47,14 +47,9 @@ test("matches by name when slugs differ, but never across authors or within one 
   assert.equal(mergeHits([mr, cf], "modrinth").length, 1);
   const other = [hit("curseforge", "c", "Mod Menu", "someone-else")];
   assert.equal(mergeHits([mr, other], "modrinth").length, 2);
-  // Slightly different usernames on each site still match; short ones must be exact.
-  const sodium = [hit("curseforge", "1", "Sodium", "JellySquid", "sodium")];
-  assert.equal(mergeHits([[hit("modrinth", "2", "Sodium", "jellysquid3")], sodium], "modrinth").length, 1);
-  assert.equal(
-    mergeHits([[hit("modrinth", "3", "X Mod", "abc")], [hit("curseforge", "4", "X Mod", "abcd")]], "modrinth")
-      .length,
-    2,
-  );
+  // A lookalike username never folds into the real project.
+  const fake = [hit("curseforge", "1", "Sodium", "JellySquid", "sodium")];
+  assert.equal(mergeHits([[hit("modrinth", "2", "Sodium", "jellysquid3")], fake], "curseforge").length, 2);
   const twins = [hit("modrinth", "a", "Same", "z"), hit("modrinth", "b", "Same", "z", "same-2")];
   assert.equal(mergeHits([twins], "modrinth").length, 2);
 });

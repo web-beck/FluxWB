@@ -8,11 +8,13 @@ const norm = (s: string) => s.toLowerCase().replace(/[^\p{L}\p{N}]/gu, "");
 /** Slug and name, the parts that must match for two results to be one project. */
 const keys = (h: Hit) => [`s:${norm(h.slug)}`, `t:${norm(h.title)}`].filter((k) => k.length > 2);
 
-/** Usernames differ a little between sites ("jellysquid3" / "JellySquid"). */
+/**
+ * Same normalized username. Near-misses ("jellysquid3" / "JellySquid") are kept apart on
+ * purpose: folding them would let a lookalike upload replace the real project's card.
+ */
 function sameAuthor(a: string, b: string): boolean {
-  const [x, y] = [norm(a), norm(b)];
-  if (!x || !y) return false;
-  return x === y || (Math.min(x.length, y.length) >= 4 && (x.startsWith(y) || y.startsWith(x)));
+  const x = norm(a);
+  return x !== "" && x === norm(b);
 }
 
 /**
