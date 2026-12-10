@@ -18,6 +18,8 @@ pub enum AppError {
     Api(String),
     #[error("Cancelled")]
     Cancelled,
+    #[error("Your Microsoft sign-in has expired. Sign in again.")]
+    SignInAgain,
     #[error("{0}")]
     Invalid(String),
 }

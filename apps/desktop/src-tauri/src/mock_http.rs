@@ -17,8 +17,13 @@ pub struct MockServer {
     pub requests: Arc<Mutex<Vec<Request>>>,
 }
 
-/// Serves `routes` (path prefix, JSON body), first match wins; anything else is a 404.
+/// Serves `routes` (path prefix, JSON body) with 200, first match wins; anything else is a 404.
 pub fn serve(routes: Vec<(&'static str, String)>) -> MockServer {
+    serve_status(routes.into_iter().map(|(p, b)| (p, 200, b)).collect())
+}
+
+/// Like `serve`, with a status code per route.
+pub fn serve_status(routes: Vec<(&'static str, u16, String)>) -> MockServer {
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let requests = Arc::new(Mutex::new(Vec::new()));
@@ -51,10 +56,10 @@ pub fn serve(routes: Vec<(&'static str, String)>) -> MockServer {
                 path: path.clone(),
                 body: String::from_utf8_lossy(&body).into_owned(),
             });
-            let found = routes.iter().find(|(prefix, _)| path.starts_with(prefix));
+            let found = routes.iter().find(|(prefix, _, _)| path.starts_with(prefix));
             let (status, json) = match found {
-                Some((_, json)) => ("200 OK", json.as_str()),
-                None => ("404 Not Found", "{}"),
+                Some((_, code, json)) => (format!("{code} X"), json.as_str()),
+                None => ("404 Not Found".to_string(), "{}"),
             };
             let _ = write!(
                 stream,

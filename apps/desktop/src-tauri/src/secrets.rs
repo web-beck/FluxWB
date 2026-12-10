@@ -6,7 +6,7 @@ use serde::Serialize;
 
 use crate::error::{AppError, AppResult};
 
-const SERVICE: &str = "dev.fluxwb.app";
+pub const SERVICE: &str = "dev.fluxwb.app";
 const NAMES: &[&str] = &["curseforge", "github"];
 
 fn entry(name: &str) -> AppResult<Entry> {

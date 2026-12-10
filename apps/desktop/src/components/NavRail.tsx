@@ -1,6 +1,7 @@
 import { Boxes, Compass, Home, ScrollText, Settings, Shirt, Users, type LucideIcon } from "lucide-react";
 import { t } from "../lib/i18n";
 import { useUi, type Section } from "../store";
+import { AccountSwitcher } from "./Accounts";
 
 const MAIN: [Section, LucideIcon][] = [
   ["home", Home],
@@ -26,6 +27,7 @@ export function NavRail() {
         <RailButton key={s} section={s} Icon={Icon} />
       ))}
       <div className="mt-auto flex flex-col gap-1">
+        <AccountSwitcher />
         {BOTTOM.map(([s, Icon]) => (
           <RailButton key={s} section={s} Icon={Icon} />
         ))}

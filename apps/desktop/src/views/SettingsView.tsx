@@ -6,6 +6,9 @@ import { api, type Channel, type SecretName, type Settings } from "../lib/api";
 import { t, type MessageKey } from "../lib/i18n";
 import { useSaveSettings, useSettings } from "../hooks/useSettings";
 import { ErrorText } from "../components/ui";
+import { PlayerHead, accountsKey, useAccounts } from "../components/Accounts";
+import { useUi } from "../store";
+import { Copy, ExternalLink } from "lucide-react";
 
 const CHANNELS: Channel[] = ["release", "beta", "alpha"];
 const SCHEDULES = [0, 6, 12, 24];
@@ -27,6 +30,10 @@ export function SettingsView() {
     <div className="mx-auto max-w-2xl space-y-8 px-6 py-8">
       <h2 className="text-xl font-semibold">{t("nav.settings")}</h2>
       {save.error && <ErrorText>{String(save.error)}</ErrorText>}
+
+      <Section title="settings.accounts">
+        <MinecraftAccounts settings={settings} onSave={(msaClientId) => update({ msaClientId })} />
+      </Section>
 
       <Section title="settings.appearance">
         <Row label={t("settings.theme")}>
@@ -325,5 +332,113 @@ function ClearCache() {
       {clear.isSuccess && <span className="text-xs text-muted">{t("settings.cache.done")}</span>}
       {clear.error && <ErrorText>{String(clear.error)}</ErrorText>}
     </div>
+  );
+}
+
+function MinecraftAccounts({
+  settings,
+  onSave,
+}: {
+  settings: Settings;
+  onSave: (id: string | null) => void;
+}) {
+  const qc = useQueryClient();
+  const accounts = useAccounts();
+  const openDialog = useUi((s) => s.openDialog);
+  const [clientId, setClientId] = useState(settings.msaClientId ?? "");
+  const [copied, setCopied] = useState<string | null>(null);
+  const refresh = () => void qc.invalidateQueries({ queryKey: accountsKey });
+  const check = useMutation({ mutationFn: api.checkAccount, onSettled: refresh });
+  const activate = useMutation({ mutationFn: api.setActiveAccount, onSuccess: refresh });
+  const remove = useMutation({
+    mutationFn: async (a: { uuid: string; name: string }) => {
+      if (await ask(t("accounts.remove.confirm", { name: a.name }), { kind: "warning" }))
+        await api.removeAccount(a.uuid);
+    },
+    onSuccess: refresh,
+  });
+  const dashed = (u: string) =>
+    `${u.slice(0, 8)}-${u.slice(8, 12)}-${u.slice(12, 16)}-${u.slice(16, 20)}-${u.slice(20)}`;
+  const error = check.error ?? activate.error ?? remove.error ?? accounts.error;
+
+  return (
+    <div className="space-y-3">
+      <Row label={t("settings.msaClientId")} hint={t("settings.msaClientId.hint")}>
+        <input
+          value={clientId}
+          onChange={(e) => setClientId(e.target.value)}
+          onBlur={() => onSave(clientId.trim() || null)}
+          placeholder="00000000-0000-0000-0000-000000000000"
+          aria-label={t("settings.msaClientId")}
+          className="w-80 rounded-md border border-line bg-bg px-2 py-1 font-mono text-xs"
+        />
+      </Row>
+      {error && <ErrorText>{String(error)}</ErrorText>}
+      <ul className="space-y-2">
+        {accounts.data?.map((a) => (
+          <li key={a.uuid} className="flex items-center gap-3 rounded-lg border border-line p-3">
+            <PlayerHead account={a} size={36} />
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 text-sm font-medium">
+                {a.name}
+                {a.active && (
+                  <span className="rounded bg-raised px-1.5 py-0.5 text-[10px] text-muted">
+                    {t("accounts.active")}
+                  </span>
+                )}
+                {a.needsLogin && <span className="text-[10px] text-danger">{t("accounts.signInAgain")}</span>}
+              </div>
+              <div className="flex items-center gap-1 font-mono text-[11px] text-muted">
+                {dashed(a.uuid)}
+                <button
+                  type="button"
+                  aria-label={t("accounts.copyUuid")}
+                  onClick={() => {
+                    void navigator.clipboard.writeText(dashed(a.uuid));
+                    setCopied(a.uuid);
+                  }}
+                  className="hover:text-fg"
+                >
+                  <Copy className="size-3" aria-hidden />
+                </button>
+                {copied === a.uuid && <span className="font-sans">{t("accounts.copied")}</span>}
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => void openUrl(`https://namemc.com/profile/${dashed(a.uuid)}`)}
+              className="flex items-center gap-1 text-xs text-muted hover:text-fg"
+            >
+              {t("accounts.nameHistory")} <ExternalLink className="size-3" aria-hidden />
+            </button>
+            {a.needsLogin ? (
+              <SmallButton onClick={() => openDialog("account")}>{t("accounts.signInAgain")}</SmallButton>
+            ) : (
+              <SmallButton onClick={() => check.mutate(a.uuid)} disabled={check.isPending}>
+                {t("accounts.check")}
+              </SmallButton>
+            )}
+            {!a.active && (
+              <SmallButton onClick={() => activate.mutate(a.uuid)}>{t("accounts.makeActive")}</SmallButton>
+            )}
+            <SmallButton onClick={() => remove.mutate(a)}>{t("accounts.remove")}</SmallButton>
+          </li>
+        ))}
+      </ul>
+      <SmallButton onClick={() => openDialog("account")}>{t("accounts.add")}</SmallButton>
+    </div>
+  );
+}
+
+function SmallButton(props: { onClick: () => void; disabled?: boolean; children: ReactNode }) {
+  return (
+    <button
+      type="button"
+      onClick={props.onClick}
+      disabled={props.disabled}
+      className="rounded-md border border-line px-2.5 py-1 text-xs hover:bg-raised disabled:opacity-50"
+    >
+      {props.children}
+    </button>
   );
 }

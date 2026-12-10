@@ -7,6 +7,7 @@ import { Sidebar } from "./components/Sidebar";
 import { NavRail } from "./components/NavRail";
 import { TopBar } from "./components/TopBar";
 import { InstanceDialogs } from "./components/InstanceDialogs";
+import { AddAccountDialog } from "./components/Accounts";
 import { Button } from "./components/ui";
 import { SettingsView } from "./views/SettingsView";
 import { LogsView } from "./views/LogsView";
@@ -54,6 +55,7 @@ export default function App() {
         <main className="flex-1 overflow-y-auto">{content}</main>
       </div>
       <InstanceDialogs />
+      <AddAccountDialog />
     </div>
   );
 }

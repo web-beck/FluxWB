@@ -1,3 +1,4 @@
+mod accounts;
 mod browse;
 mod content;
 mod datadir;
@@ -64,6 +65,11 @@ pub fn run() {
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
+            accounts::list_accounts,
+            accounts::add_account,
+            accounts::check_account,
+            accounts::set_active_account,
+            accounts::remove_account,
             settings::get_settings,
             settings::save_settings,
             secrets::secret_status,

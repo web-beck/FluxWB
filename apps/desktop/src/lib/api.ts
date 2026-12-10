@@ -13,6 +13,8 @@ export interface Settings {
   /** Which copy to show when a project is on both Modrinth and CurseForge. */
   preferSource: "modrinth" | "curseforge";
   notifyUpdates: boolean;
+  /** Azure app (client) ID for Microsoft sign-in. */
+  msaClientId: string | null;
 }
 
 export interface SecretStatus {
@@ -361,6 +363,23 @@ export interface SyncProfile {
   spec: SyncSpec;
 }
 
+export interface Account {
+  /** Minecraft UUID without dashes. */
+  uuid: string;
+  name: string;
+  skinUrl: string | null;
+  skinVariant: string | null;
+  needsLogin: boolean;
+  active: boolean;
+}
+
+export interface LoginCode {
+  jobId: string;
+  userCode: string;
+  verificationUri: string;
+  expiresIn: number;
+}
+
 export interface PresetItem {
   source: SourceKind;
   projectId: string;
@@ -508,6 +527,12 @@ export const api = {
   /** Changes whenever content files change, for noticing outside edits. */
   contentStamp: (instanceId: number) => invoke<string>("content_stamp", { instanceId }),
   clearCache: () => invoke<null>("clear_cache"),
+  listAccounts: () => invoke<Account[]>("list_accounts"),
+  /** Emits `account-login-code` with the code to show; resolves when sign-in finishes. */
+  addAccount: (jobId: string) => invoke<Account>("add_account", { jobId }),
+  checkAccount: (uuid: string) => invoke<Account>("check_account", { uuid }),
+  setActiveAccount: (uuid: string) => invoke<null>("set_active_account", { uuid }),
+  removeAccount: (uuid: string) => invoke<null>("remove_account", { uuid }),
   listPresets: () => invoke<Preset[]>("list_presets"),
   savePreset: (name: string, items: PresetItem[]) => invoke<null>("save_preset", { name, items }),
   deletePreset: (id: number) => invoke<null>("delete_preset", { id }),

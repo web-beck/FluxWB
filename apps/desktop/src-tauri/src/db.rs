@@ -84,6 +84,15 @@ const MIGRATIONS: &[&str] = &[
         name TEXT NOT NULL UNIQUE,
         items TEXT NOT NULL
     );",
+    // Minecraft accounts (no secrets: refresh tokens are in the OS keychain).
+    "CREATE TABLE accounts (
+        uuid TEXT PRIMARY KEY,
+        name TEXT NOT NULL,
+        skin_url TEXT,
+        skin_variant TEXT,
+        needs_login INTEGER NOT NULL DEFAULT 0,
+        added_at INTEGER NOT NULL
+    );",
 ];
 
 pub fn open(path: &Path) -> AppResult<Connection> {

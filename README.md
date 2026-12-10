@@ -39,6 +39,8 @@ CurseForge features need your own free API key:
 2. Open **API keys** and copy your key.
 3. In FluxWB, paste it into **Settings → API keys → CurseForge API key** and click **Save**.
 
+For Microsoft sign-in (needed to launch the game), see [docs/AUTH_SETUP.md](docs/AUTH_SETUP.md).
+
 The key is stored in your system keychain (Windows Credential Manager, or Secret Service on Linux) and never written to a file. A GitHub token is optional and raises GitHub's limit of 60 requests per hour.
 
 ## Building from source

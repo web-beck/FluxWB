@@ -48,6 +48,8 @@ pub struct Settings {
     pub prefer_source: Source,
     /// A system notification when a scheduled or launch check finds updates.
     pub notify_updates: bool,
+    /// Azure app (client) ID for Microsoft sign-in; see docs/AUTH_SETUP.md.
+    pub msa_client_id: Option<String>,
 }
 
 impl Default for Settings {
@@ -60,6 +62,7 @@ impl Default for Settings {
             auto_check_hours: 0,
             prefer_source: Source::Modrinth,
             notify_updates: false,
+            msa_client_id: None,
         }
     }
 }
@@ -71,6 +74,13 @@ impl Settings {
         }
         if self.allowed_channels.is_empty() {
             return Err(AppError::Invalid("Allow at least one release channel".into()));
+        }
+        if let Some(id) = self.msa_client_id.as_deref().filter(|id| !id.is_empty())
+            && !(id.len() == 36 && id.chars().all(|c| c.is_ascii_hexdigit() || c == '-'))
+        {
+            return Err(AppError::Invalid(
+                "The client ID should look like 00000000-0000-0000-0000-000000000000".into(),
+            ));
         }
         if self.prefer_source == Source::GitHub {
             return Err(AppError::Invalid("Prefer Modrinth or CurseForge".into()));
