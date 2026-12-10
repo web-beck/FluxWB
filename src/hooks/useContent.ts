@@ -8,7 +8,6 @@ import { t } from "../lib/i18n";
 export function useJobProgress(jobId: string | null) {
   const [progress, setProgress] = useState<JobProgress | null>(null);
   useEffect(() => {
-    setProgress(null);
     if (!jobId) return;
     const off = listen<JobProgress>("job-progress", (e) => {
       if (e.payload.jobId === jobId) setProgress(e.payload);
@@ -17,11 +16,12 @@ export function useJobProgress(jobId: string | null) {
       off.then((f) => f());
     };
   }, [jobId]);
-  return progress;
+  // Events from an earlier job are ignored rather than cleared.
+  return progress?.jobId === jobId ? progress : null;
 }
 
 /** The instance's content, plus a refresh that re-asks the content sources. */
-export function useContent(instanceId: number | null) {
+export function useContent(instanceId: number) {
   const qc = useQueryClient();
   const [jobId, setJobId] = useState<string | null>(null);
   const key = ["content", instanceId];
@@ -30,7 +30,7 @@ export function useContent(instanceId: number | null) {
     const id = crypto.randomUUID();
     setJobId(id);
     try {
-      const list = await api.listContent(instanceId!, id, refresh);
+      const list = await api.listContent(instanceId, id, refresh);
       // Version or loader may have been filled in from the mods.
       void qc.invalidateQueries({ queryKey: ["instances"] });
       return list;
@@ -39,7 +39,7 @@ export function useContent(instanceId: number | null) {
     }
   };
 
-  const query = useQuery({ queryKey: key, queryFn: () => run(false), enabled: instanceId !== null });
+  const query = useQuery({ queryKey: key, queryFn: () => run(false) });
   const refresh = useMutation({
     mutationFn: () => run(true),
     onSuccess: (list) => qc.setQueryData(key, list),
@@ -62,7 +62,7 @@ export function versionLabel(i: ContentItem): string {
 }
 
 /** Updates the cached list in place after a local change, instead of rescanning. */
-export function usePatchContent(instanceId: number | null) {
+export function usePatchContent(instanceId: number) {
   const qc = useQueryClient();
   return (fn: (items: ContentItem[]) => ContentItem[]) =>
     qc.setQueryData<ContentList>(["content", instanceId], (old) => old && { ...old, items: fn(old.items) });

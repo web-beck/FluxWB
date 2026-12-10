@@ -23,17 +23,6 @@ pub enum Loader {
 }
 
 impl Loader {
-    /// The name Modrinth and CurseForge use for this loader.
-    pub fn as_str(self) -> &'static str {
-        match self {
-            Self::Fabric => "fabric",
-            Self::Quilt => "quilt",
-            Self::Forge => "forge",
-            Self::NeoForge => "neoforge",
-            Self::Vanilla => "vanilla",
-        }
-    }
-
     pub fn parse(s: &str) -> Option<Self> {
         match s.to_ascii_lowercase().as_str() {
             "fabric" => Some(Self::Fabric),

@@ -20,7 +20,11 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
         .setup(|app| {
-            let default = app.path().app_data_dir()?;
+            // FLUXWB_DATA_DIR runs a separate copy with its own data (tests, QA).
+            let default = match std::env::var_os("FLUXWB_DATA_DIR") {
+                Some(dir) => dir.into(),
+                None => app.path().app_data_dir()?,
+            };
             std::fs::create_dir_all(&default)?;
             let dir = datadir::DataDir::resolve(default);
             let conn = db::open(&dir.current.join(datadir::DB_FILE))?;

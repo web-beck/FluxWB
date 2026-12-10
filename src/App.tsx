@@ -1,6 +1,6 @@
 import { useEffect } from "react";
 import { useSettings } from "./hooks/useSettings";
-import { useInstances } from "./hooks/useInstances";
+import { useInstances, useSelectedInstance } from "./hooks/useInstances";
 import { useUi, type View } from "./store";
 import { t } from "./lib/i18n";
 import { Sidebar } from "./components/Sidebar";
@@ -9,9 +9,9 @@ import { InstanceDialogs } from "./components/InstanceDialogs";
 import { Button } from "./components/ui";
 import { SettingsView } from "./views/SettingsView";
 import { Placeholder } from "./views/Placeholder";
+import { LibraryView } from "./views/LibraryView";
 
-const MILESTONE: Record<Exclude<View, "settings">, number> = {
-  library: 3,
+const MILESTONE: Record<Exclude<View, "settings" | "library">, number> = {
   updates: 4,
   history: 4,
   browse: 5,
@@ -23,6 +23,7 @@ export default function App() {
   const view = useUi((s) => s.view);
   const theme = useSettings().data?.theme;
   const instances = useInstances().data;
+  const instance = useSelectedInstance();
 
   useEffect(() => {
     if (theme) document.documentElement.dataset.theme = theme;
@@ -31,6 +32,9 @@ export default function App() {
   let content;
   if (view === "settings") content = <SettingsView />;
   else if (view !== "logs" && instances?.length === 0) content = <Welcome />;
+  else if (view === "logs") content = <Placeholder view={view} milestone={MILESTONE[view]} />;
+  else if (!instance) content = <Hint text={t("library.pick")} />;
+  else if (view === "library") content = <LibraryView key={instance.id} instance={instance} />;
   else content = <Placeholder view={view} milestone={MILESTONE[view]} />;
 
   return (
@@ -61,4 +65,8 @@ function Welcome() {
       </div>
     </div>
   );
+}
+
+function Hint({ text }: { text: string }) {
+  return <p className="grid h-full place-items-center p-8 text-sm text-muted">{text}</p>;
 }
