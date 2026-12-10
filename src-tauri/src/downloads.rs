@@ -11,7 +11,7 @@ use tokio::sync::Semaphore;
 use crate::error::{AppError, AppResult};
 use crate::http::{self, Expect};
 use crate::jobs::Job;
-use crate::sources::modrinth::VersionFile;
+use crate::sources::VersionInfo;
 use crate::util;
 
 pub struct Fetch {
@@ -22,17 +22,21 @@ pub struct Fetch {
 }
 
 impl Fetch {
-    /// A Modrinth file, downloaded to `<dir>/<file name>.fluxwb-part`.
-    pub fn modrinth(label: &str, dir: &Path, f: &VersionFile) -> AppResult<Self> {
+    /// A version's file, downloaded to `<dir>/<file name>.fluxwb-part`. Fails when the
+    /// author blocked third-party downloads or the source gave no checksum to verify.
+    pub fn from_version(label: &str, dir: &Path, v: &VersionInfo) -> AppResult<Self> {
+        let url = v
+            .download_url
+            .clone()
+            .ok_or_else(|| AppError::Invalid(format!("{label} can only be downloaded from its website")))?;
+        if v.sha1.is_none() && v.sha512.is_none() {
+            return Err(AppError::Invalid(format!("{label} has no checksum to verify the download")));
+        }
         Ok(Self {
             label: label.to_string(),
-            url: f.url.clone(),
-            expect: Expect {
-                sha1: Some(f.hashes.sha1.clone()),
-                sha512: Some(f.hashes.sha512.clone()),
-                sha256: None,
-            },
-            tmp: util::child(dir, &format!("{}.fluxwb-part", f.filename))?,
+            url,
+            expect: Expect { sha1: v.sha1.clone(), sha512: v.sha512.clone(), sha256: None },
+            tmp: util::child(dir, &format!("{}.fluxwb-part", v.file_name))?,
         })
     }
 }

@@ -80,6 +80,7 @@ pub fn run() {
             browse::get_projects,
             browse::list_categories,
             browse::list_project_versions,
+            browse::get_changelog,
             browse::install_plan,
             browse::install_versions,
             snapshots::list_snapshots,

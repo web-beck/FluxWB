@@ -125,11 +125,14 @@ export interface JobProgress {
 }
 
 export interface Update {
+  source: SourceKind;
   fileName: string;
   kind: ContentKind;
   projectId: string;
   title: string;
   iconUrl: string | null;
+  /** The project page, for updates that must be downloaded by hand. */
+  url: string;
   currentVersion: string;
   versionId: string;
   versionNumber: string;
@@ -137,14 +140,18 @@ export interface Update {
   datePublished: string;
   /** Markdown from the mod author; show as plain text. */
   changelog: string | null;
+  /** The author only allows downloads on the source's website. */
+  blocked: boolean;
   pinned: boolean;
   channel: Channel | null;
 }
 
 export interface UpdateCheck {
   updates: Update[];
-  /** Items that could be checked (known on Modrinth). */
+  /** Items that could be checked (identified on a source). */
   checked: number;
+  /** CurseForge items skipped because no API key is set. */
+  skipped: number;
   checkedAt: number;
 }
 
@@ -155,6 +162,7 @@ export interface ContentPref {
 }
 
 export interface UpdateRequest {
+  source: SourceKind;
   kind: ContentKind;
   fileName: string;
   versionId: string;
@@ -197,72 +205,58 @@ export interface UpgradeRow {
   targetType: Channel | null;
 }
 
-// Raw Modrinth objects keep Modrinth's snake_case field names.
-export interface SearchHit {
-  project_id: string;
+/** A search result or project summary from any source. */
+export interface Hit {
+  source: SourceKind;
+  id: string;
   slug: string;
   title: string;
   description: string;
   author: string;
-  icon_url: string | null;
+  iconUrl: string | null;
   downloads: number;
-  follows: number;
+  follows: number | null;
   categories: string[];
-  client_side: string;
-  server_side: string;
-  project_type: string;
-  date_modified: string;
+  /** Known to run on the client only (CurseForge search doesn't say). */
+  clientOnly: boolean;
+  url: string;
+  kind: ContentKind | null;
 }
 
-export interface SearchResults {
-  hits: SearchHit[];
-  offset: number;
-  limit: number;
-  total_hits: number;
+export interface SearchPage {
+  hits: Hit[];
+  total: number;
 }
 
-export interface ModrinthProject {
-  id: string;
-  slug: string;
-  title: string;
-  description: string;
-  icon_url: string | null;
-  client_side: string;
-  server_side: string;
-  project_type: string;
-  categories: string[];
-  downloads: number;
-  follows: number;
-  updated: string;
-  /** Markdown with embedded HTML, written by the author. Render only through <Markdown>. */
+export interface ProjectDetails {
+  hit: Hit;
+  /** Markdown and/or HTML from the author. Render only through <Markdown>. */
   body: string;
   gallery: { url: string; title: string | null }[];
-  game_versions: string[];
-  loaders: string[];
+  /** The author only allows downloads on the source's website. */
+  blocked: boolean;
 }
 
-export interface ModrinthVersion {
+export interface VersionInfo {
+  source: SourceKind;
   id: string;
-  project_id: string;
-  name: string;
-  version_number: string;
-  version_type: Channel;
-  date_published: string;
-  changelog: string | null;
-  game_versions: string[];
+  projectId: string;
+  versionNumber: string;
+  versionType: Channel;
+  datePublished: string;
+  gameVersions: string[];
   loaders: string[];
-  files: { url: string; filename: string; primary: boolean; size: number }[];
-  dependencies: {
-    version_id: string | null;
-    project_id: string | null;
-    file_name: string | null;
-    dependency_type: "required" | "optional" | "incompatible" | "embedded";
-  }[];
+  fileName: string;
+  /** null when the author only allows downloads on the source's website. */
+  downloadUrl: string | null;
+  /** Inline for Modrinth; fetch CurseForge changelogs with getChangelog. */
+  changelog: string | null;
+  deps: { projectId: string; versionId: string | null; kind: "required" | "optional" | "incompatible" }[];
 }
 
-export interface CategoryTag {
+export interface CategoryInfo {
+  id: string;
   name: string;
-  project_type: string;
   header: string;
 }
 
@@ -271,22 +265,27 @@ export const SORTS = ["relevance", "downloads", "follows", "newest", "updated"] 
 export type Sort = (typeof SORTS)[number];
 
 export interface SearchFilters {
+  source: SourceKind;
   query: string;
   kind: ContentKind;
   mcVersion: string | null;
   loader: Loader | null;
+  /** Category ids; CurseForge uses only the first. */
   categories: string[];
+  /** Modrinth only. */
   env: Env;
   sort: Sort;
   offset: number;
 }
 
 export interface InstallRoot {
+  source: SourceKind;
   projectId: string;
   versionId: string | null;
 }
 
 export interface PlannedInstall {
+  source: SourceKind;
   projectId: string;
   title: string;
   iconUrl: string | null;
@@ -296,11 +295,19 @@ export interface PlannedInstall {
   versionType: Channel;
   fileName: string;
   requiredBy: string | null;
+  /** Must be downloaded by hand from this page. */
+  manualUrl: string | null;
 }
 
 export interface InstallPlan {
   installs: PlannedInstall[];
-  optional: { projectId: string; title: string; iconUrl: string | null; wantedBy: string }[];
+  optional: {
+    source: SourceKind;
+    projectId: string;
+    title: string;
+    iconUrl: string | null;
+    wantedBy: string;
+  }[];
   warnings: string[];
 }
 
@@ -327,21 +334,29 @@ export const api = {
   /** Rolls back one entry, or the whole snapshot when `index` is null. */
   rollbackSnapshot: (id: number, index: number | null) => invoke<null>("rollback_snapshot", { id, index }),
   deleteSnapshot: (id: number) => invoke<null>("delete_snapshot", { id }),
-  searchProjects: (filters: SearchFilters) => invoke<SearchResults>("search_projects", { filters }),
-  getProject: (id: string) => invoke<ModrinthProject>("get_project", { id }),
-  getProjects: (ids: string[]) => invoke<ModrinthProject[]>("get_projects", { ids }),
-  listCategories: (kind: ContentKind) => invoke<CategoryTag[]>("list_categories", { kind }),
+  searchProjects: (filters: SearchFilters) => invoke<SearchPage>("search_projects", { filters }),
+  getProject: (source: SourceKind, id: string) => invoke<ProjectDetails>("get_project", { source, id }),
+  getProjects: (source: SourceKind, ids: string[]) => invoke<Hit[]>("get_projects", { source, ids }),
+  listCategories: (source: SourceKind, kind: ContentKind) =>
+    invoke<CategoryInfo[]>("list_categories", { source, kind }),
   /** Newest first; null version and loader list every version. */
   listProjectVersions: (
+    source: SourceKind,
     projectId: string,
     kind: ContentKind,
     mcVersion: string | null,
     loader: Loader | null,
-  ) => invoke<ModrinthVersion[]>("list_project_versions", { projectId, kind, mcVersion, loader }),
+  ) => invoke<VersionInfo[]>("list_project_versions", { source, projectId, kind, mcVersion, loader }),
+  /** HTML (CurseForge) or markdown (Modrinth). */
+  getChangelog: (source: SourceKind, projectId: string, versionId: string) =>
+    invoke<string>("get_changelog", { source, projectId, versionId }),
   installPlan: (instanceId: number, jobId: string, roots: InstallRoot[]) =>
     invoke<InstallPlan>("install_plan", { instanceId, jobId, roots }),
-  installVersions: (instanceId: number, jobId: string, versionIds: string[]) =>
-    invoke<BatchResult>("install_versions", { instanceId, jobId, versionIds }),
+  installVersions: (
+    instanceId: number,
+    jobId: string,
+    picks: { source: SourceKind; projectId: string; versionId: string }[],
+  ) => invoke<BatchResult>("install_versions", { instanceId, jobId, picks }),
   listInstances: () => invoke<Instance[]>("list_instances"),
   scanInstances: () => invoke<FoundInstance[]>("scan_instances"),
   addInstance: (path: string) => invoke<Instance>("add_instance", { path }),

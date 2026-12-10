@@ -1,5 +1,6 @@
 import { useMemo, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { openUrl } from "@tauri-apps/plugin-opener";
 import { ChevronDown, ChevronRight, Pin, PinOff, RefreshCw } from "lucide-react";
 import {
   api,
@@ -33,7 +34,7 @@ export function UpdatesView({ instance }: { instance: Instance }) {
   const [upgrading, setUpgrading] = useState(false);
 
   const updates = useMemo(() => query.data?.updates ?? [], [query.data]);
-  const ready = updates.filter((u) => !u.pinned);
+  const ready = updates.filter((u) => !u.pinned && !u.blocked);
   const chosen = ready.filter((u) => selected.has(u.fileName));
 
   const patch = (fn: (u: Update[]) => Update[]) =>
@@ -48,7 +49,8 @@ export function UpdatesView({ instance }: { instance: Instance }) {
       setApplyJob(id);
       setResult(null);
       try {
-        const reqs = list.map(({ kind, fileName, versionId, title, currentVersion }) => ({
+        const reqs = list.map(({ source, kind, fileName, versionId, title, currentVersion }) => ({
+          source,
           kind,
           fileName,
           versionId,
@@ -152,6 +154,9 @@ export function UpdatesView({ instance }: { instance: Instance }) {
         {query.data && updates.length === 0 && (
           <p className="p-6 text-center text-sm text-muted">{t("updates.none")}</p>
         )}
+        {query.data && query.data.skipped > 0 && (
+          <p className="px-2 py-2 text-xs text-muted">{t("updates.cfSkipped", { n: query.data.skipped })}</p>
+        )}
         <ul>
           {updates.map((u) => (
             <UpdateRow
@@ -223,7 +228,7 @@ function UpdateRow({
           aria-label={t("library.select", { name: u.title })}
           className="size-4 accent-accent"
           checked={selected}
-          disabled={u.pinned}
+          disabled={u.pinned || u.blocked}
           onChange={(e) => onSelect(e.target.checked)}
         />
         <IconButton label={t(open ? "updates.hideChangelog" : "updates.showChangelog")} onClick={onOpen}>
@@ -265,9 +270,15 @@ function UpdateRow({
         <IconButton label={t(u.pinned ? "updates.unpin" : "updates.pin")} onClick={onPin}>
           {u.pinned ? <PinOff /> : <Pin />}
         </IconButton>
-        <Button onClick={onUpdate} disabled={busy || u.pinned}>
-          {t("updates.update")}
-        </Button>
+        {u.blocked ? (
+          <Button onClick={() => void openUrl(u.url)} title={t("browse.blocked.hint")}>
+            {t("browse.blocked", { source: t(`source.${u.source}`) })}
+          </Button>
+        ) : (
+          <Button onClick={onUpdate} disabled={busy || u.pinned}>
+            {t("updates.update")}
+          </Button>
+        )}
       </div>
       {open && (
         <div className="mt-2 ml-20 max-h-64 overflow-y-auto rounded-md bg-surface p-3 text-xs">

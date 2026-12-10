@@ -169,7 +169,6 @@
   "history.delete": "Delete",
   "history.delete.confirm": "Delete this snapshot? Its saved files are removed and it can no longer be rolled back.",
   "instances.updates": "{n} updates",
-  "browse.search": "Search Modrinth",
   "browse.anyVersion": "Any version",
   "browse.anyLoader": "Any loader",
   "browse.env": "Where it runs",
@@ -209,5 +208,16 @@
   "install.wantedBy": "for {name}",
   "install.confirm": "Install {n}",
   "history.label.install": "Installed {n} item(s)",
-  "project.dep.embedded": "Includes"
+  "project.dep.embedded": "Includes",
+  "browse.source": "Source",
+  "browse.kind": "Content type",
+  "browse.search.modrinth": "Search Modrinth",
+  "browse.search.curseforge": "Search CurseForge",
+  "browse.search.github": "Search GitHub",
+  "browse.env.unsupported": "CurseForge search can’t filter by where a mod runs",
+  "browse.cf.noKey": "CurseForge needs your own API key.",
+  "browse.cf.openSettings": "Add key in Settings",
+  "browse.blocked": "Open on {source}",
+  "browse.blocked.hint": "The author only allows downloads from their project page",
+  "updates.cfSkipped": "{n} CurseForge item(s) weren’t checked. Add your CurseForge API key in Settings to include them."
 }

@@ -5,10 +5,10 @@ import { ArrowLeft, ChevronDown, ChevronRight, ExternalLink } from "lucide-react
 import {
   api,
   type ContentKind,
+  type Hit,
   type InstallRoot,
   type Instance,
-  type ModrinthVersion,
-  type SearchHit,
+  type VersionInfo,
 } from "../lib/api";
 import { compact, t } from "../lib/i18n";
 import { Markdown } from "../components/Markdown";
@@ -23,7 +23,7 @@ export function ProjectPage({
   onBack,
   onInstall,
 }: {
-  hit: SearchHit;
+  hit: Hit;
   instance: Instance;
   installed: boolean;
   onBack: () => void;
@@ -31,11 +31,11 @@ export function ProjectPage({
 }) {
   const [tab, setTab] = useState<Tab>("description");
   const project = useQuery({
-    queryKey: ["project", hit.project_id],
-    queryFn: () => api.getProject(hit.project_id),
+    queryKey: ["project", hit.source, hit.id],
+    queryFn: () => api.getProject(hit.source, hit.id),
   });
   const p = project.data;
-  const url = `https://modrinth.com/${hit.project_type}/${hit.slug}`;
+  const blocked = p?.blocked ?? false;
 
   return (
     <div className="flex h-full flex-col">
@@ -43,21 +43,29 @@ export function ProjectPage({
         <IconButton label={t("browse.back")} onClick={onBack}>
           <ArrowLeft />
         </IconButton>
-        <InstanceIcon name={hit.title} url={hit.icon_url} size="size-12" />
+        <InstanceIcon name={hit.title} url={hit.iconUrl} size="size-12" />
         <div className="min-w-0 flex-1">
           <h2 className="truncate text-base font-semibold">{hit.title}</h2>
           <p className="truncate text-xs text-muted">
-            {t("browse.by", { name: hit.author })} · {compact.format(hit.downloads)} {t("browse.downloads")} ·{" "}
-            {t(`browse.side.${hit.server_side === "unsupported" ? "client" : "any"}`)}
+            {(p?.hit.author ?? hit.author) && `${t("browse.by", { name: p?.hit.author ?? hit.author })} · `}
+            {compact.format(hit.downloads)} {t("browse.downloads")} · {t(`source.${hit.source}`)}
+            {hit.clientOnly && ` · ${t("browse.side.client")}`}
           </p>
         </div>
-        <IconButton label={t("library.website")} onClick={() => void openUrl(url)}>
+        <IconButton label={t("library.website")} onClick={() => void openUrl(hit.url)}>
           <ExternalLink />
         </IconButton>
         {installed ? (
           <span className="px-3 text-xs text-muted">{t("browse.installed")}</span>
+        ) : blocked ? (
+          <Button onClick={() => void openUrl(hit.url)} title={t("browse.blocked.hint")}>
+            {t("browse.blocked", { source: t(`source.${hit.source}`) })}
+          </Button>
         ) : (
-          <Button variant="primary" onClick={() => onInstall({ projectId: hit.project_id, versionId: null })}>
+          <Button
+            variant="primary"
+            onClick={() => onInstall({ source: hit.source, projectId: hit.id, versionId: null })}
+          >
             {t("browse.install")}
           </Button>
         )}
@@ -98,8 +106,8 @@ export function ProjectPage({
         )}
         {tab === "versions" && (
           <Versions
-            projectId={hit.project_id}
-            kind={kindOf(hit.project_type)}
+            hit={hit}
+            kind={hit.kind ?? "mod"}
             instance={instance}
             installed={installed}
             onInstall={onInstall}
@@ -110,17 +118,14 @@ export function ProjectPage({
   );
 }
 
-const kindOf = (projectType: string): ContentKind =>
-  projectType === "resourcepack" ? "resourcepack" : projectType === "shader" ? "shader" : "mod";
-
 function Versions({
-  projectId,
+  hit,
   kind,
   instance,
   installed,
   onInstall,
 }: {
-  projectId: string;
+  hit: Hit;
   kind: ContentKind;
   instance: Instance;
   installed: boolean;
@@ -131,8 +136,8 @@ function Versions({
   const mc = all ? null : instance.mcVersion;
   const loader = all || instance.loader === "vanilla" ? null : instance.loader;
   const versions = useQuery({
-    queryKey: ["projectVersions", projectId, mc, loader],
-    queryFn: () => api.listProjectVersions(projectId, kind, mc, loader),
+    queryKey: ["projectVersions", hit.source, hit.id, mc, loader],
+    queryFn: () => api.listProjectVersions(hit.source, hit.id, kind, mc, loader),
   });
 
   return (
@@ -160,23 +165,30 @@ function Versions({
               </IconButton>
               <div className="min-w-0 flex-1">
                 <div className="flex items-center gap-2 text-sm">
-                  <span className="truncate font-medium">{v.version_number}</span>
-                  {v.version_type !== "release" && (
+                  <span className="truncate font-medium">{v.versionNumber}</span>
+                  {v.versionType !== "release" && (
                     <span className="rounded bg-raised px-1.5 py-0.5 text-[10px] text-muted">
-                      {t(`settings.channel.${v.version_type}`)}
+                      {t(`settings.channel.${v.versionType}`)}
                     </span>
                   )}
                 </div>
                 <div className="truncate text-xs text-muted">
-                  {new Date(v.date_published).toLocaleDateString()} · {v.loaders.join(", ")} ·{" "}
-                  {v.game_versions.slice(-4).join(", ")}
+                  {new Date(v.datePublished).toLocaleDateString()} · {v.loaders.join(", ")} ·{" "}
+                  {v.gameVersions.slice(-4).join(", ")}
                 </div>
               </div>
-              {!installed && (
-                <Button onClick={() => onInstall({ projectId, versionId: v.id })}>
-                  {t("browse.install")}
-                </Button>
-              )}
+              {!installed &&
+                (v.downloadUrl ? (
+                  <Button
+                    onClick={() => onInstall({ source: hit.source, projectId: hit.id, versionId: v.id })}
+                  >
+                    {t("browse.install")}
+                  </Button>
+                ) : (
+                  <Button onClick={() => void openUrl(hit.url)} title={t("browse.blocked.hint")}>
+                    {t("browse.blocked", { source: t(`source.${hit.source}`) })}
+                  </Button>
+                ))}
             </div>
             {open === v.id && <VersionDetails v={v} />}
           </li>
@@ -186,33 +198,42 @@ function Versions({
   );
 }
 
-function VersionDetails({ v }: { v: ModrinthVersion }) {
-  const deps = v.dependencies.filter((d) => d.project_id && d.dependency_type !== "embedded");
-  const ids = deps.map((d) => d.project_id as string);
+function VersionDetails({ v }: { v: VersionInfo }) {
+  const ids = v.deps.map((d) => d.projectId).filter(Boolean);
   const names = useQuery({
-    queryKey: ["projects", ids],
-    queryFn: () => api.getProjects(ids),
+    queryKey: ["projects", v.source, ids],
+    queryFn: () => api.getProjects(v.source, ids),
     enabled: ids.length > 0,
     staleTime: Infinity,
   });
+  const changelog = useQuery({
+    queryKey: ["changelog", v.source, v.id],
+    queryFn: () => api.getChangelog(v.source, v.projectId, v.id),
+    // Modrinth sends changelogs with the version; CurseForge needs a separate call.
+    enabled: v.changelog === null && v.source === "curseforge",
+    staleTime: Infinity,
+  });
   const title = (id: string) => names.data?.find((p) => p.id === id)?.title ?? id;
+  const text = (v.changelog ?? changelog.data ?? "").trim();
 
   return (
     <div className="mt-2 ml-11 space-y-2 rounded-md bg-surface p-3 text-xs">
-      {deps.length > 0 && (
+      {v.deps.length > 0 && (
         <ul className="space-y-0.5">
-          {deps.map((d) => (
-            <li key={d.project_id}>
-              <span className="text-muted">{t(`project.dep.${d.dependency_type}`)}:</span>{" "}
-              {title(d.project_id as string)}
-            </li>
-          ))}
+          {v.deps
+            .filter((d) => d.projectId)
+            .map((d) => (
+              <li key={d.projectId}>
+                <span className="text-muted">{t(`project.dep.${d.kind}`)}:</span> {title(d.projectId)}
+              </li>
+            ))}
         </ul>
       )}
-      {v.changelog?.trim() ? (
-        <Markdown source={v.changelog} />
+      {changelog.error && <ErrorText>{String(changelog.error)}</ErrorText>}
+      {text ? (
+        <Markdown source={text} />
       ) : (
-        <p className="text-muted">{t("updates.noChangelog")}</p>
+        !changelog.isFetching && <p className="text-muted">{t("updates.noChangelog")}</p>
       )}
     </div>
   );

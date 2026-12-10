@@ -1,4 +1,5 @@
-//! Checking for and installing newer versions of installed content from Modrinth. Every
+//! Checking for and installing newer versions of installed content from Modrinth and
+//! CurseForge. Every
 //! batch is snapshotted first so it can be rolled back from History.
 
 use std::collections::HashMap;
@@ -18,7 +19,7 @@ use crate::instances::{self, Loader};
 use crate::jobs::Job;
 use crate::settings::{self, Channel};
 use crate::snapshots::{Entry, Recorder};
-use crate::sources::modrinth::{self, Version};
+use crate::sources::{self, VersionInfo, curseforge, modrinth};
 use crate::util;
 
 /// Per-mod update preferences, keyed by project.
@@ -56,7 +57,7 @@ fn allowed(global: &[Channel], pref: Option<Channel>) -> Vec<&'static str> {
 
 /// The newest allowed candidate published after the installed version. Mod version
 /// strings are too messy to compare, so this goes by publish date.
-fn newer<'a>(current: &Remote, candidates: &'a [Version], allowed: &[&str]) -> Option<&'a Version> {
+fn newer<'a>(current: &Remote, candidates: &'a [VersionInfo], allowed: &[&str]) -> Option<&'a VersionInfo> {
     candidates
         .iter()
         .filter(|v| allowed.contains(&v.version_type.as_str()))
@@ -71,11 +72,8 @@ fn loaders_for(kind: Kind, instance: Option<Loader>, remote: &Remote) -> Vec<Str
     if own.is_empty() { remote.loaders.clone() } else { own.iter().map(|s| s.to_string()).collect() }
 }
 
-fn modrinth_items(items: &[Item]) -> Vec<(&Item, &Remote)> {
-    items
-        .iter()
-        .filter_map(|i| i.remote.as_ref().filter(|r| r.source == Source::Modrinth).map(|r| (i, r)))
-        .collect()
+fn from_source(items: &[Item], source: Source) -> Vec<(&Item, &Remote)> {
+    items.iter().filter_map(|i| i.remote.as_ref().filter(|r| r.source == source).map(|r| (i, r))).collect()
 }
 
 /// The newest version for `mc` of each item's project, keyed by the item's SHA-1.
@@ -84,7 +82,7 @@ async fn latest_for(
     loader: Option<Loader>,
     mc: &str,
     job: &Job,
-) -> AppResult<HashMap<String, Version>> {
+) -> AppResult<HashMap<String, modrinth::Version>> {
     let mut groups: HashMap<Vec<String>, Vec<String>> = HashMap::new();
     for (i, r) in items {
         groups.entry(loaders_for(i.kind, loader, r)).or_default().push(i.sha1.clone());
@@ -106,17 +104,22 @@ fn require_mc(meta: &instances::Meta) -> AppResult<String> {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct Update {
+    source: Source,
     file_name: String,
     kind: Kind,
     project_id: String,
     title: String,
     icon_url: Option<String>,
+    /// The project page, for updates that must be downloaded by hand.
+    url: String,
     current_version: String,
     version_id: String,
     version_number: String,
     version_type: String,
     date_published: String,
     changelog: Option<String>,
+    /// The author only allows downloads on the source's website.
+    blocked: bool,
     pinned: bool,
     channel: Option<Channel>,
 }
@@ -125,9 +128,32 @@ pub struct Update {
 #[serde(rename_all = "camelCase")]
 pub struct UpdateCheck {
     updates: Vec<Update>,
-    /// How many items were checked (identified on Modrinth).
+    /// How many items were checked (identified on a source).
     checked: usize,
+    /// CurseForge items skipped because no API key is set.
+    skipped: usize,
     checked_at: i64,
+}
+
+fn update(item: &Item, current: &Remote, v: &VersionInfo, pref: &Pref) -> Update {
+    Update {
+        source: current.source,
+        file_name: item.file_name.clone(),
+        kind: item.kind,
+        project_id: current.project_id.clone(),
+        title: current.title.clone(),
+        icon_url: current.icon_url.clone(),
+        url: current.url.clone(),
+        current_version: current.version_number.clone(),
+        version_id: v.id.clone(),
+        version_number: v.version_number.clone(),
+        version_type: v.version_type.clone(),
+        date_published: v.date_published.clone(),
+        changelog: v.changelog.clone(),
+        blocked: v.download_url.is_none(),
+        pinned: pref.pinned,
+        channel: pref.channel,
+    }
 }
 
 #[tauri::command]
@@ -138,45 +164,41 @@ pub async fn check_updates(app: AppHandle, instance_id: i64, job_id: String) -> 
         AppResult::Ok((instances::meta_of(c, instance_id)?, settings::load(c)?, prefs(c, instance_id)?))
     })?;
     let mc = require_mc(&meta)?;
-    let items = modrinth_items(&list.items);
-    let latest = latest_for(&items, meta.loader, &mc, &job).await?;
+    let mr = from_source(&list.items, Source::Modrinth);
+    let cf = from_source(&list.items, Source::CurseForge);
+    let cf_key = curseforge::has_key();
+    let total = mr.len() + if cf_key { cf.len() } else { 0 };
+    let latest = latest_for(&mr, meta.loader, &mc, &job).await?;
 
     let mut updates = Vec::new();
-    for (n, (item, current)) in items.iter().enumerate() {
-        let Some(top) = latest.get(&item.sha1) else { continue };
+    for (n, (item, current)) in mr.iter().chain(if cf_key { &cf[..] } else { &[] }).enumerate() {
         job.check()?;
-        job.progress(n, items.len(), &current.title);
+        job.progress(n, total, &current.title);
         let pref = prefs.get(&current.project_id).cloned().unwrap_or_default();
         let allowed = allowed(&global.allowed_channels, pref.channel);
-        // The bulk endpoint ignores channels, so look further only when its pick isn't allowed.
-        let fallback;
-        let candidates = if allowed.contains(&top.version_type.as_str()) {
-            std::slice::from_ref(top)
-        } else {
-            let loaders = loaders_for(item.kind, meta.loader, current);
-            fallback =
-                modrinth::project_versions(&current.project_id, &loaders, std::slice::from_ref(&mc)).await?;
-            &fallback[..]
+        let top = latest.get(&item.sha1).and_then(VersionInfo::from_modrinth);
+        // Modrinth's bulk endpoint ignores channels, so look further only when its pick
+        // isn't allowed. CurseForge has no bulk endpoint, so each project is asked.
+        let candidates = match top {
+            Some(v) if allowed.contains(&v.version_type.as_str()) => vec![v],
+            _ if current.source == Source::Modrinth && !latest.contains_key(&item.sha1) => continue,
+            _ => {
+                sources::project_versions(
+                    current.source,
+                    &current.project_id,
+                    item.kind,
+                    Some(&mc),
+                    meta.loader,
+                )
+                .await?
+            }
         };
-        if let Some(v) = newer(current, candidates, &allowed) {
-            updates.push(Update {
-                file_name: item.file_name.clone(),
-                kind: item.kind,
-                project_id: current.project_id.clone(),
-                title: current.title.clone(),
-                icon_url: current.icon_url.clone(),
-                current_version: current.version_number.clone(),
-                version_id: v.id.clone(),
-                version_number: v.version_number.clone(),
-                version_type: v.version_type.clone(),
-                date_published: v.date_published.clone(),
-                changelog: v.changelog.clone(),
-                pinned: pref.pinned,
-                channel: pref.channel,
-            });
+        if let Some(v) = newer(current, &candidates, &allowed) {
+            updates.push(update(item, current, v, &pref));
         }
     }
-    Ok(UpdateCheck { updates, checked: items.len(), checked_at: util::now() })
+    let skipped = if cf_key { 0 } else { cf.len() };
+    Ok(UpdateCheck { updates, checked: total, skipped, checked_at: util::now() })
 }
 
 #[tauri::command]
@@ -190,10 +212,11 @@ pub fn set_content_pref(db: State<Db>, instance_id: i64, project_id: String, pre
 }
 
 /// What the UI asks to install. Title and current version are only shown in History;
-/// the download itself comes from Modrinth by version id.
+/// the download itself is looked up on the source by version id.
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct UpdateRequest {
+    source: Source,
     kind: Kind,
     file_name: String,
     version_id: String,
@@ -210,7 +233,11 @@ struct Plan {
     new_name: String,
 }
 
-fn plan(root: &Path, versions: &HashMap<String, Version>, req: UpdateRequest) -> Result<Plan, Failure> {
+fn plan(
+    root: &Path,
+    versions: &HashMap<(Source, String), VersionInfo>,
+    req: UpdateRequest,
+) -> Result<Plan, Failure> {
     let checks = || -> AppResult<(String, Fetch, PathBuf, PathBuf, String)> {
         let dir = root.join(req.kind.dir());
         let old = util::child(&dir, &req.file_name)?;
@@ -218,17 +245,16 @@ fn plan(root: &Path, versions: &HashMap<String, Version>, req: UpdateRequest) ->
             return Err(AppError::Invalid(format!("{} no longer exists", req.file_name)));
         }
         let v = versions
-            .get(&req.version_id)
-            .ok_or_else(|| AppError::Invalid("Modrinth no longer has that version".into()))?;
-        let f = v.primary_file().ok_or_else(|| AppError::Invalid("That version has no file".into()))?;
+            .get(&(req.source, req.version_id.clone()))
+            .ok_or_else(|| AppError::Invalid("The source no longer has that version".into()))?;
         // A disabled mod stays disabled after updating.
         let disabled = req.file_name.ends_with(".disabled");
-        let new_name = if disabled { format!("{}.disabled", f.filename) } else { f.filename.clone() };
+        let new_name = if disabled { format!("{}.disabled", v.file_name) } else { v.file_name.clone() };
         let new = util::child(&dir, &new_name)?;
         if new != old && new.exists() {
             return Err(AppError::Invalid(format!("{new_name} is already installed")));
         }
-        Ok((v.version_number.clone(), Fetch::modrinth(&req.title, &dir, f)?, old, new, new_name))
+        Ok((v.version_number.clone(), Fetch::from_version(&req.title, &dir, v)?, old, new, new_name))
     };
     match checks() {
         Ok((to_version, fetch, old, new, new_name)) => {
@@ -250,9 +276,13 @@ pub async fn apply_updates(
         AppResult::Ok((instances::path_of(c, instance_id)?, settings::load(c)?.download_concurrency))
     })?;
     util::ensure_minecraft_closed(&root)?;
-    let ids: Vec<String> = updates.iter().map(|u| u.version_id.clone()).collect();
-    let versions: HashMap<String, Version> =
-        modrinth::versions(&ids).await?.into_iter().map(|v| (v.id.clone(), v)).collect();
+    let mut versions = HashMap::new();
+    for source in [Source::Modrinth, Source::CurseForge] {
+        let ids: Vec<String> =
+            updates.iter().filter(|u| u.source == source).map(|u| u.version_id.clone()).collect();
+        let found = sources::versions_by_id(source, &ids).await?;
+        versions.extend(found.into_iter().map(|v| ((source, v.id.clone()), v)));
+    }
 
     let mut failed = Vec::new();
     let mut plans = Vec::new();
@@ -340,18 +370,38 @@ pub async fn upgrade_preview(
     let job = Job::start(&app, job_id);
     let list = content::load(&app, instance_id, &job, false).await?;
     let meta = db::with(&app, |c| instances::meta_of(c, instance_id))?;
-    let latest = latest_for(&modrinth_items(&list.items), meta.loader, &mc_version, &job).await?;
+    let mut targets: HashMap<String, VersionInfo> =
+        latest_for(&from_source(&list.items, Source::Modrinth), meta.loader, &mc_version, &job)
+            .await?
+            .iter()
+            .filter_map(|(sha1, v)| Some((sha1.clone(), VersionInfo::from_modrinth(v)?)))
+            .collect();
+    let cf_key = curseforge::has_key();
+    if cf_key {
+        for (item, r) in from_source(&list.items, Source::CurseForge) {
+            job.check()?;
+            let vs =
+                sources::project_versions(r.source, &r.project_id, item.kind, Some(&mc_version), meta.loader)
+                    .await?;
+            if let Some(v) = sources::pick_best(&vs, &["release", "beta", "alpha"]) {
+                targets.insert(item.sha1.clone(), v);
+            }
+        }
+    }
     Ok(list
         .items
         .iter()
         .map(|i| {
-            let target = latest.get(&i.sha1);
+            let target = targets.get(&i.sha1);
             UpgradeRow {
                 file_name: i.file_name.clone(),
                 kind: i.kind,
                 title: content::display_name(i),
                 enabled: i.enabled,
-                identified: i.remote.is_some(),
+                // Without a key, CurseForge items can't be checked.
+                identified: i.remote.as_ref().is_some_and(|r| {
+                    r.source == Source::Modrinth || (r.source == Source::CurseForge && cf_key)
+                }),
                 current_version: i.remote.as_ref().map(|r| r.version_number.clone()),
                 target_version: target.map(|v| v.version_number.clone()),
                 target_type: target.map(|v| v.version_type.clone()),
@@ -375,12 +425,15 @@ pub async fn list_game_versions() -> AppResult<Vec<String>> {
 mod tests {
     use super::*;
 
-    fn version(id: &str, kind: &str, date: &str) -> Version {
-        serde_json::from_value(serde_json::json!({
+    fn version(id: &str, kind: &str, date: &str) -> VersionInfo {
+        let v: modrinth::Version = serde_json::from_value(serde_json::json!({
             "id": id, "project_id": "p", "name": id, "version_number": id, "version_type": kind,
-            "date_published": date, "game_versions": ["26.4"], "loaders": ["fabric"], "files": []
+            "date_published": date, "game_versions": ["26.4"], "loaders": ["fabric"],
+            "files": [{"url": "https://x/a.jar", "filename": "a.jar", "primary": true, "size": 1,
+                       "hashes": {"sha1": "s", "sha512": "t"}}]
         }))
-        .unwrap()
+        .unwrap();
+        VersionInfo::from_modrinth(&v).unwrap()
     }
 
     fn installed(id: &str, date: &str) -> Remote {

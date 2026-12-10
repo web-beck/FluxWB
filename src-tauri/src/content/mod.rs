@@ -17,7 +17,7 @@ use crate::db::{self, Db};
 use crate::error::{AppError, AppResult};
 use crate::instances::{self, Loader};
 use crate::jobs::Job;
-use crate::sources::modrinth;
+use crate::sources::{self, curseforge, modrinth};
 use crate::util;
 use jar::JarMeta;
 
@@ -45,7 +45,7 @@ impl Kind {
     }
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Source {
     Modrinth,
@@ -242,6 +242,27 @@ async fn fetch_remotes(sha1s: &[String]) -> AppResult<HashMap<String, Remote>> {
         .collect())
 }
 
+/// Looks up files on CurseForge by fingerprint. Keyed by SHA-1 like `fetch_remotes`.
+async fn fetch_curseforge(files: &[(String, u32)]) -> AppResult<HashMap<String, Remote>> {
+    if files.is_empty() {
+        return Ok(HashMap::new());
+    }
+    let fps: Vec<u32> = files.iter().map(|(_, f)| *f).collect();
+    let matches = curseforge::fingerprints(&fps).await?;
+    let ids: Vec<u64> = matches.iter().map(|m| m.id).collect::<HashSet<_>>().into_iter().collect();
+    let mods: HashMap<u64, curseforge::Mod> =
+        curseforge::mods(&ids).await?.into_iter().map(|m| (m.id, m)).collect();
+    let by_fp: HashMap<u64, &curseforge::FingerprintMatch> =
+        matches.iter().map(|m| (m.file.file_fingerprint, m)).collect();
+    Ok(files
+        .iter()
+        .filter_map(|(sha1, fp)| {
+            let m = by_fp.get(&u64::from(*fp))?;
+            Some((sha1.clone(), sources::remote_from_curseforge(mods.get(&m.id)?, &m.file)))
+        })
+        .collect())
+}
+
 pub fn remote_from(p: &modrinth::Project, v: &modrinth::Version, author: Option<String>) -> Remote {
     Remote {
         source: Source::Modrinth,
@@ -308,14 +329,33 @@ async fn identify(app: &AppHandle, items: &mut [Item], refresh: bool) -> AppResu
     let mut warning = (None, false);
     if !need.is_empty() {
         match fetch_remotes(&need).await {
-            Ok(found) => db::with(app, |conn| {
-                for sha1 in &need {
-                    let r = found.get(sha1);
-                    cache_remote(conn, sha1, r)?;
-                    cache.insert(sha1.clone(), (r.cloned(), now));
+            Ok(mut found) => {
+                // Second source: CurseForge fingerprints for what Modrinth doesn't know.
+                let mut checked_all = true;
+                if curseforge::has_key() {
+                    let rest: Vec<(String, u32)> = items
+                        .iter()
+                        .filter(|i| need.contains(&i.sha1) && !found.contains_key(&i.sha1))
+                        .map(|i| (i.sha1.clone(), i.fingerprint))
+                        .collect();
+                    match fetch_curseforge(&rest).await {
+                        Ok(cf) => found.extend(cf),
+                        Err(e) => {
+                            checked_all = false;
+                            warning = (Some(e.to_string()), e.is_offline());
+                        }
+                    }
                 }
-                AppResult::Ok(())
-            })?,
+                db::with(app, |conn| {
+                    // A hash is only cached as unknown once every source has been asked.
+                    for sha1 in need.iter().filter(|s| checked_all || found.contains_key(*s)) {
+                        let r = found.get(sha1);
+                        cache_remote(conn, sha1, r)?;
+                        cache.insert(sha1.clone(), (r.cloned(), now));
+                    }
+                    AppResult::Ok(())
+                })?
+            }
             Err(e) => warning = (Some(e.to_string()), e.is_offline()),
         }
     }

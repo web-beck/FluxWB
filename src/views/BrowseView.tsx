@@ -8,19 +8,22 @@ import {
   SORTS,
   type ContentKind,
   type Env,
+  type Hit,
   type InstallRoot,
   type Instance,
   type Loader,
-  type SearchHit,
   type Sort,
+  type SourceKind,
 } from "../lib/api";
 import { compact, t } from "../lib/i18n";
 import { useContent } from "../hooks/useContent";
+import { useUi } from "../store";
 import { Button, ErrorText, InstanceIcon, inputClass } from "../components/ui";
 import { InstallDialog } from "../components/InstallDialog";
 import { ProjectPage } from "./ProjectPage";
 
-const selectClass = "rounded-md border border-line bg-bg px-2 py-1.5 text-sm";
+const selectClass = "rounded-md border border-line bg-bg px-2 py-1.5 text-sm disabled:opacity-40";
+const SOURCES: SourceKind[] = ["modrinth", "curseforge"];
 
 function useDebounced<T>(value: T, ms: number) {
   const [v, setV] = useState(value);
@@ -31,16 +34,24 @@ function useDebounced<T>(value: T, ms: number) {
   return v;
 }
 
-/** Project ids already in the instance, from the library scan. */
+export const projectKey = (source: SourceKind, id: string) => `${source}:${id}`;
+
+/** Projects already in the instance (as `source:id`), from the library scan. */
 export function useInstalled(instanceId: number) {
   const { data } = useContent(instanceId).query;
   return useMemo(
-    () => new Set((data?.items ?? []).flatMap((i) => (i.remote ? [i.remote.projectId] : []))),
+    () =>
+      new Set(
+        (data?.items ?? []).flatMap((i) =>
+          i.remote ? [projectKey(i.remote.source, i.remote.projectId)] : [],
+        ),
+      ),
     [data],
   );
 }
 
 export function BrowseView({ instance }: { instance: Instance }) {
+  const [source, setSource] = useState<SourceKind>("modrinth");
   const [kind, setKind] = useState<ContentKind>("mod");
   const [text, setText] = useState("");
   const query = useDebounced(text.trim(), 300);
@@ -49,28 +60,46 @@ export function BrowseView({ instance }: { instance: Instance }) {
   const [env, setEnv] = useState<Env>("any");
   const [sort, setSort] = useState<Sort>("relevance");
   const [categories, setCategories] = useState<string[]>([]);
-  const [open, setOpen] = useState<SearchHit | null>(null);
+  const [open, setOpen] = useState<Hit | null>(null);
   const [installing, setInstalling] = useState<InstallRoot[] | null>(null);
   const installed = useInstalled(instance.id);
+  const setView = useUi((s) => s.setView);
 
+  const keys = useQuery({ queryKey: ["secrets"], queryFn: api.secretStatus });
+  const noKey = source === "curseforge" && keys.data?.curseforge === false;
   const versions = useQuery({
     queryKey: ["gameVersions"],
     queryFn: api.listGameVersions,
     staleTime: Infinity,
   });
   const tags = useQuery({
-    queryKey: ["categories", kind],
-    queryFn: () => api.listCategories(kind),
+    queryKey: ["categories", source, kind],
+    queryFn: () => api.listCategories(source, kind),
     staleTime: Infinity,
+    enabled: !noKey,
   });
+  const filterEnv = source === "modrinth" ? env : "any";
   const results = useInfiniteQuery({
-    queryKey: ["search", { kind, query, mcVersion, loader, env, sort, categories }],
+    queryKey: ["search", { source, kind, query, mcVersion, loader, filterEnv, sort, categories }],
     queryFn: ({ pageParam }) =>
-      api.searchProjects({ query, kind, mcVersion, loader, categories, env, sort, offset: pageParam }),
+      api.searchProjects({
+        source,
+        query,
+        kind,
+        mcVersion,
+        loader,
+        categories,
+        env: filterEnv,
+        sort,
+        offset: pageParam,
+      }),
     initialPageParam: 0,
-    getNextPageParam: (last) =>
-      last.offset + last.hits.length < last.total_hits ? last.offset + last.hits.length : undefined,
+    getNextPageParam: (last, pages) => {
+      const loaded = pages.reduce((n, p) => n + p.hits.length, 0);
+      return last.hits.length > 0 && loaded < last.total ? loaded : undefined;
+    },
     staleTime: 5 * 60_000,
+    enabled: !noKey && keys.isSuccess,
   });
   const hits = results.data?.pages.flatMap((p) => p.hits) ?? [];
 
@@ -87,10 +116,8 @@ export function BrowseView({ instance }: { instance: Instance }) {
     return () => io.disconnect();
   }, [hasNextPage, isFetchingNextPage, fetchNextPage]);
 
-  const switchKind = (k: ContentKind) => {
-    setKind(k);
-    setCategories([]);
-  };
+  const reset = () => setCategories([]);
+  const install = (h: Hit) => setInstalling([{ source: h.source, projectId: h.id, versionId: null }]);
 
   if (open) {
     return (
@@ -98,7 +125,7 @@ export function BrowseView({ instance }: { instance: Instance }) {
         <ProjectPage
           hit={open}
           instance={instance}
-          installed={installed.has(open.project_id)}
+          installed={installed.has(projectKey(open.source, open.id))}
           onBack={() => setOpen(null)}
           onInstall={(root) => setInstalling([root])}
         />
@@ -107,21 +134,48 @@ export function BrowseView({ instance }: { instance: Instance }) {
     );
   }
 
-  const groups = new Map<string, string[]>();
-  for (const c of tags.data ?? []) groups.set(c.header, [...(groups.get(c.header) ?? []), c.name]);
+  const groups = new Map<string, { id: string; name: string }[]>();
+  for (const c of tags.data ?? []) groups.set(c.header, [...(groups.get(c.header) ?? []), c]);
+  const toggleCategory = (id: string, on: boolean) =>
+    // CurseForge search takes a single category.
+    setCategories((cs) => (on ? (source === "curseforge" ? [id] : [...cs, id]) : cs.filter((x) => x !== id)));
 
   return (
     <div className="flex h-full flex-col">
       <div className="space-y-2 border-b border-line px-6 py-3">
         <div className="flex flex-wrap items-center gap-3">
-          <div role="tablist" className="flex gap-1">
+          <div
+            role="tablist"
+            aria-label={t("browse.source")}
+            className="flex gap-1 rounded-lg bg-surface p-0.5"
+          >
+            {SOURCES.map((s) => (
+              <button
+                key={s}
+                type="button"
+                role="tab"
+                aria-selected={source === s}
+                onClick={() => {
+                  setSource(s);
+                  reset();
+                }}
+                className={`rounded-md px-3 py-1 text-sm ${source === s ? "bg-raised font-medium" : "text-muted hover:text-fg"}`}
+              >
+                {t(`source.${s}`)}
+              </button>
+            ))}
+          </div>
+          <div role="tablist" aria-label={t("browse.kind")} className="flex gap-1">
             {CONTENT_KINDS.map((k) => (
               <button
                 key={k}
                 type="button"
                 role="tab"
                 aria-selected={kind === k}
-                onClick={() => switchKind(k)}
+                onClick={() => {
+                  setKind(k);
+                  reset();
+                }}
                 className={`rounded-md px-3 py-1.5 text-sm ${kind === k ? "bg-raised font-medium" : "text-muted hover:text-fg"}`}
               >
                 {t(`library.kind.${k}`)}
@@ -132,8 +186,8 @@ export function BrowseView({ instance }: { instance: Instance }) {
             type="search"
             value={text}
             onChange={(e) => setText(e.target.value)}
-            placeholder={t("browse.search")}
-            aria-label={t("browse.search")}
+            placeholder={t(`browse.search.${source}`)}
+            aria-label={t(`browse.search.${source}`)}
             className={`${inputClass} min-w-48 flex-1`}
           />
         </div>
@@ -171,8 +225,10 @@ export function BrowseView({ instance }: { instance: Instance }) {
           )}
           <select
             aria-label={t("browse.env")}
-            value={env}
+            value={filterEnv}
             onChange={(e) => setEnv(e.target.value as Env)}
+            disabled={source !== "modrinth"}
+            title={source !== "modrinth" ? t("browse.env.unsupported") : undefined}
             className={selectClass}
           >
             <option value="any">{t("browse.env.any")}</option>
@@ -184,22 +240,18 @@ export function BrowseView({ instance }: { instance: Instance }) {
               {t("browse.categories", { n: categories.length })}
             </summary>
             <div className="absolute z-20 mt-1 max-h-80 w-64 overflow-y-auto rounded-md border border-line bg-surface p-3 shadow-xl">
-              {[...groups].map(([header, names]) => (
+              {[...groups].map(([header, list]) => (
                 <fieldset key={header} className="mb-2">
                   <legend className="mb-1 text-xs font-medium text-muted capitalize">{header}</legend>
-                  {names.map((name) => (
-                    <label key={name} className="flex items-center gap-2 py-0.5 text-xs capitalize">
+                  {list.map((c) => (
+                    <label key={c.id} className="flex items-center gap-2 py-0.5 text-xs capitalize">
                       <input
                         type="checkbox"
                         className="size-3.5 accent-accent"
-                        checked={categories.includes(name)}
-                        onChange={(e) =>
-                          setCategories((cs) =>
-                            e.target.checked ? [...cs, name] : cs.filter((x) => x !== name),
-                          )
-                        }
+                        checked={categories.includes(c.id)}
+                        onChange={(e) => toggleCategory(c.id, e.target.checked)}
                       />
-                      {name.replaceAll("-", " ")}
+                      {c.name.replaceAll("-", " ")}
                     </label>
                   ))}
                 </fieldset>
@@ -220,23 +272,36 @@ export function BrowseView({ instance }: { instance: Instance }) {
       </div>
 
       <div className="flex-1 overflow-y-auto px-4 py-2">
+        {noKey && (
+          <div className="mx-auto max-w-md p-8 text-center">
+            <p className="text-sm">{t("browse.cf.noKey")}</p>
+            <p className="mt-1 text-xs text-muted">{t("settings.key.curseforge.help")}</p>
+            <Button className="mt-4" variant="primary" onClick={() => setView("settings")}>
+              {t("browse.cf.openSettings")}
+            </Button>
+          </div>
+        )}
         {results.error && <ErrorText>{String(results.error)}</ErrorText>}
         {results.data && hits.length === 0 && (
           <p className="p-6 text-center text-sm text-muted">{t("browse.none")}</p>
         )}
         <ul>
           {hits.map((h) => (
-            <li key={h.project_id} className="flex items-start gap-3 border-b border-line px-2 py-3">
+            <li key={h.id} className="flex items-start gap-3 border-b border-line px-2 py-3">
               <button
                 type="button"
                 onClick={() => setOpen(h)}
                 className="flex min-w-0 flex-1 items-start gap-3 text-left"
               >
-                <InstanceIcon name={h.title} url={h.icon_url} size="size-12" />
+                <InstanceIcon name={h.title} url={h.iconUrl} size="size-12" />
                 <div className="min-w-0">
                   <div className="flex items-baseline gap-2">
                     <span className="truncate font-medium">{h.title}</span>
-                    <span className="shrink-0 text-xs text-muted">{t("browse.by", { name: h.author })}</span>
+                    {h.author && (
+                      <span className="shrink-0 text-xs text-muted">
+                        {t("browse.by", { name: h.author })}
+                      </span>
+                    )}
                   </div>
                   <p className="line-clamp-2 text-xs text-muted">{h.description}</p>
                   <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted">
@@ -244,11 +309,13 @@ export function BrowseView({ instance }: { instance: Instance }) {
                       <Download className="size-3" aria-hidden />
                       {compact.format(h.downloads)}
                     </span>
-                    <span className="flex items-center gap-1">
-                      <Heart className="size-3" aria-hidden />
-                      {compact.format(h.follows)}
-                    </span>
-                    {h.server_side === "unsupported" && (
+                    {h.follows !== null && (
+                      <span className="flex items-center gap-1">
+                        <Heart className="size-3" aria-hidden />
+                        {compact.format(h.follows)}
+                      </span>
+                    )}
+                    {h.clientOnly && (
                       <span className="rounded bg-raised px-1.5 py-0.5">{t("library.side.client")}</span>
                     )}
                     {h.categories.slice(0, 4).map((c) => (
@@ -259,13 +326,10 @@ export function BrowseView({ instance }: { instance: Instance }) {
                   </div>
                 </div>
               </button>
-              {installed.has(h.project_id) ? (
+              {installed.has(projectKey(h.source, h.id)) ? (
                 <span className="shrink-0 px-3 py-1.5 text-xs text-muted">{t("browse.installed")}</span>
               ) : (
-                <Button
-                  className="shrink-0"
-                  onClick={() => setInstalling([{ projectId: h.project_id, versionId: null }])}
-                >
+                <Button className="shrink-0" onClick={() => install(h)}>
                   {t("browse.install")}
                 </Button>
               )}
