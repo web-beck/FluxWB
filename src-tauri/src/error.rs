@@ -10,8 +10,23 @@ pub enum AppError {
     Keyring(#[from] keyring::Error),
     #[error("{0}")]
     Tauri(#[from] tauri::Error),
+    #[error("file error: {0}")]
+    Io(#[from] std::io::Error),
+    #[error("network error: {0}")]
+    Http(#[from] reqwest::Error),
+    #[error("{0}")]
+    Api(String),
+    #[error("Cancelled")]
+    Cancelled,
     #[error("{0}")]
     Invalid(String),
+}
+
+impl AppError {
+    /// Couldn't reach the server at all (as opposed to the server saying no).
+    pub fn is_offline(&self) -> bool {
+        matches!(self, AppError::Http(e) if e.is_connect() || e.is_timeout())
+    }
 }
 
 // Tauri commands send errors to the frontend as plain strings.

@@ -32,10 +32,7 @@ pub struct SecretStatus {
 
 #[tauri::command]
 pub fn secret_status() -> AppResult<SecretStatus> {
-    Ok(SecretStatus {
-        curseforge: get("curseforge")?.is_some(),
-        github: get("github")?.is_some(),
-    })
+    Ok(SecretStatus { curseforge: get("curseforge")?.is_some(), github: get("github")?.is_some() })
 }
 
 #[tauri::command]

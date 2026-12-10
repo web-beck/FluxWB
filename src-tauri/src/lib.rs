@@ -4,6 +4,7 @@ mod error;
 mod instances;
 mod secrets;
 mod settings;
+mod util;
 
 use std::sync::Mutex;
 

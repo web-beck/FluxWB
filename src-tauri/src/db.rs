@@ -28,10 +28,7 @@ pub fn open(path: &Path) -> AppResult<Connection> {
 pub fn migrate(conn: &Connection) -> AppResult<()> {
     let current: u32 = conn.pragma_query_value(None, "user_version", |r| r.get(0))?;
     for (i, sql) in MIGRATIONS.iter().enumerate().skip(current as usize) {
-        conn.execute_batch(&format!(
-            "BEGIN; {sql} PRAGMA user_version = {}; COMMIT;",
-            i + 1
-        ))?;
+        conn.execute_batch(&format!("BEGIN; {sql} PRAGMA user_version = {}; COMMIT;", i + 1))?;
     }
     Ok(())
 }
@@ -49,9 +46,7 @@ mod tests {
     fn migrate_is_idempotent() {
         let conn = super::memory();
         super::migrate(&conn).unwrap();
-        let v: u32 = conn
-            .pragma_query_value(None, "user_version", |r| r.get(0))
-            .unwrap();
+        let v: u32 = conn.pragma_query_value(None, "user_version", |r| r.get(0)).unwrap();
         assert_eq!(v as usize, super::MIGRATIONS.len());
     }
 }

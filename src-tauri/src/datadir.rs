@@ -38,21 +38,9 @@ impl DataDir {
             .and_then(|s| serde_json::from_str::<Pointer>(&s).ok())
             .map(|p| p.data_dir);
         match chosen {
-            Some(dir) if dir.is_dir() => Self {
-                current: dir,
-                default,
-                fallback: false,
-            },
-            Some(_) => Self {
-                current: default.clone(),
-                default,
-                fallback: true,
-            },
-            None => Self {
-                current: default.clone(),
-                default,
-                fallback: false,
-            },
+            Some(dir) if dir.is_dir() => Self { current: dir, default, fallback: false },
+            Some(_) => Self { current: default.clone(), default, fallback: true },
+            None => Self { current: default.clone(), default, fallback: false },
         }
     }
 }
@@ -63,9 +51,7 @@ fn copy_db(conn: &Connection, target: &Path) -> AppResult<()> {
     fs::create_dir_all(target).map_err(io)?;
     let dest = target.join(DB_FILE);
     if dest.exists() {
-        let ts = SystemTime::now()
-            .duration_since(UNIX_EPOCH)
-            .map_or(0, |d| d.as_secs());
+        let ts = SystemTime::now().duration_since(UNIX_EPOCH).map_or(0, |d| d.as_secs());
         fs::rename(&dest, target.join(format!("{DB_FILE}.bak-{ts}"))).map_err(io)?;
     }
     conn.execute("VACUUM INTO ?1", [dest.to_string_lossy()])?;
@@ -81,13 +67,7 @@ fn write_pointer(default: &Path, target: &Path) -> AppResult<()> {
         };
     }
     let tmp = pointer.with_extension("tmp");
-    fs::write(
-        &tmp,
-        serde_json::to_vec(&Pointer {
-            data_dir: target.to_path_buf(),
-        })?,
-    )
-    .map_err(io)?;
+    fs::write(&tmp, serde_json::to_vec(&Pointer { data_dir: target.to_path_buf() })?).map_err(io)?;
     fs::rename(tmp, pointer).map_err(io)
 }
 
@@ -137,10 +117,7 @@ mod tests {
     fn copy_keeps_data_and_backs_up_existing() {
         let target = temp("copy");
         let conn = crate::db::memory();
-        let s = Settings {
-            theme: Theme::Light,
-            ..Default::default()
-        };
+        let s = Settings { theme: Theme::Light, ..Default::default() };
         settings::save(&conn, &s).unwrap();
 
         copy_db(&conn, &target).unwrap();
@@ -148,13 +125,9 @@ mod tests {
 
         let copied = crate::db::open(&target.join(DB_FILE)).unwrap();
         assert_eq!(settings::load(&copied).unwrap(), s);
-        let backups = fs::read_dir(&target).unwrap().filter(|e| {
-            e.as_ref()
-                .unwrap()
-                .file_name()
-                .to_string_lossy()
-                .starts_with("fluxwb.db.bak-")
-        });
+        let backups = fs::read_dir(&target)
+            .unwrap()
+            .filter(|e| e.as_ref().unwrap().file_name().to_string_lossy().starts_with("fluxwb.db.bak-"));
         assert_eq!(backups.count(), 1);
     }
 

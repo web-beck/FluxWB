@@ -10,6 +10,8 @@ use rusqlite::{Connection, OpenFlags};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 
+use crate::util::is_plain_file_name;
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum Loader {
@@ -72,10 +74,7 @@ pub fn resolve_game_dir(input: &Path) -> Result<PathBuf, String> {
     if !dir.is_dir() {
         return Err("Choose a folder, not a file".into());
     }
-    if dir
-        .file_name()
-        .is_some_and(|n| n.eq_ignore_ascii_case("mods"))
-    {
+    if dir.file_name().is_some_and(|n| n.eq_ignore_ascii_case("mods")) {
         dir.pop();
     }
     if is_prism_instance(&dir) {
@@ -83,18 +82,13 @@ pub fn resolve_game_dir(input: &Path) -> Result<PathBuf, String> {
     } else if gdl_carbon_json(&dir).is_some() {
         dir = dir.join("instance");
     }
-    const MARKERS: &[&str] = &[
-        "mods",
-        "config",
-        "options.txt",
-        "saves",
-        "resourcepacks",
-        "minecraftinstance.json",
-    ];
+    const MARKERS: &[&str] =
+        &["mods", "config", "options.txt", "saves", "resourcepacks", "minecraftinstance.json"];
     if MARKERS.iter().any(|m| dir.join(m).exists()) {
         Ok(dir)
     } else {
-        Err("This doesn't look like a Minecraft instance: no mods, config, saves or options.txt inside".into())
+        Err("This doesn't look like a Minecraft instance: no mods, config, saves or options.txt inside"
+            .into())
     }
 }
 
@@ -123,10 +117,7 @@ pub fn detect(dir: &Path, bases: &Bases) -> Meta {
     if let Some(v) = read_json(&dir.join("minecraftinstance.json")) {
         return curseforge(&v, folder);
     }
-    if let Some(meta) = atlauncher(dir)
-        .or_else(|| gdl_legacy(dir))
-        .or_else(|| modrinth(dir, bases))
-    {
+    if let Some(meta) = atlauncher(dir).or_else(|| gdl_legacy(dir)).or_else(|| modrinth(dir, bases)) {
         return meta;
     }
     if folder == ".minecraft" {
@@ -136,34 +127,25 @@ pub fn detect(dir: &Path, bases: &Bases) -> Meta {
             ..Default::default()
         };
     }
-    Meta {
-        name: folder,
-        ..Default::default()
-    }
+    Meta { name: folder, ..Default::default() }
 }
 
 /// Game folders in every known launcher location.
 pub fn scan(b: &Bases) -> Vec<PathBuf> {
     let mut out = Vec::new();
 
-    for root in [
-        b.data.join("ModrinthApp"),
-        b.data.join("com.modrinth.theseus"),
-    ] {
+    for root in [b.data.join("ModrinthApp"), b.data.join("com.modrinth.theseus")] {
         let base = modrinth_custom_dir(&root).unwrap_or(root);
         out.extend(subdirs(&base.join("profiles")));
     }
 
     let prism_roots = [
         b.data.join("PrismLauncher"),
-        b.home
-            .join(".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher"),
+        b.home.join(".var/app/org.prismlauncher.PrismLauncher/data/PrismLauncher"),
     ];
     for root in prism_roots {
         out.extend(
-            subdirs(&prism_instances_dir(&root))
-                .filter(|d| is_prism_instance(d))
-                .map(|d| prism_game_dir(&d)),
+            subdirs(&prism_instances_dir(&root)).filter(|d| is_prism_instance(d)).map(|d| prism_game_dir(&d)),
         );
     }
 
@@ -171,8 +153,7 @@ pub fn scan(b: &Bases) -> Vec<PathBuf> {
 
     for dir in [
         b.data.join("ATLauncher/instances"),
-        b.home
-            .join(".var/app/com.atlauncher.ATLauncher/data/instances"),
+        b.home.join(".var/app/com.atlauncher.ATLauncher/data/instances"),
     ] {
         out.extend(subdirs(&dir));
     }
@@ -188,11 +169,7 @@ pub fn scan(b: &Bases) -> Vec<PathBuf> {
 
     out.extend([b.data.join(".minecraft"), b.home.join(".minecraft")]);
 
-    let mut out: Vec<PathBuf> = out
-        .iter()
-        .filter(|p| p.is_dir())
-        .filter_map(|p| canonical(p).ok())
-        .collect();
+    let mut out: Vec<PathBuf> = out.iter().filter(|p| p.is_dir()).filter_map(|p| canonical(p).ok()).collect();
     out.sort();
     out.dedup();
     out
@@ -203,11 +180,7 @@ pub fn scan(b: &Bases) -> Vec<PathBuf> {
 fn modrinth(dir: &Path, bases: &Bases) -> Option<Meta> {
     let profiles = dir.parent().filter(|p| name_of(p) == "profiles")?;
     let key = name_of(dir);
-    let mut meta = Meta {
-        name: key.clone(),
-        launcher: Launcher::Modrinth,
-        ..Default::default()
-    };
+    let mut meta = Meta { name: key.clone(), launcher: Launcher::Modrinth, ..Default::default() };
     // The database stays in the default folder even when profiles were moved elsewhere.
     let dbs = [
         profiles.parent().map(|p| p.join("app.db")),
@@ -226,13 +199,7 @@ fn modrinth(dir: &Path, bases: &Bases) -> Option<Meta> {
     Some(meta)
 }
 
-type ModrinthRow = (
-    String,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-    Option<String>,
-);
+type ModrinthRow = (String, Option<String>, Option<String>, Option<String>, Option<String>);
 
 fn modrinth_row(db: &Path, key: &str) -> Option<ModrinthRow> {
     let conn = open_readonly(db)?;
@@ -243,18 +210,13 @@ fn modrinth_row(db: &Path, key: &str) -> Option<ModrinthRow> {
         "SELECT name, game_version, mod_loader, mod_loader_version, icon_path FROM profiles WHERE path = ?1",
     ];
     QUERIES.iter().find_map(|q| {
-        conn.query_row(q, [key], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))
-        })
-        .ok()
+        conn.query_row(q, [key], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?))).ok()
     })
 }
 
 fn modrinth_custom_dir(root: &Path) -> Option<PathBuf> {
     let conn = open_readonly(&root.join("app.db"))?;
-    let dir: Option<String> = conn
-        .query_row("SELECT custom_dir FROM settings", [], |r| r.get(0))
-        .ok()?;
+    let dir: Option<String> = conn.query_row("SELECT custom_dir FROM settings", [], |r| r.get(0)).ok()?;
     dir.map(PathBuf::from).filter(|p| p.is_dir())
 }
 
@@ -262,11 +224,7 @@ fn open_readonly(db: &Path) -> Option<Connection> {
     if !db.is_file() {
         return None;
     }
-    Connection::open_with_flags(
-        db,
-        OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX,
-    )
-    .ok()
+    Connection::open_with_flags(db, OpenFlags::SQLITE_OPEN_READ_ONLY | OpenFlags::SQLITE_OPEN_NO_MUTEX).ok()
 }
 
 // ---- Prism Launcher / MultiMC -------------------------------------------------------
@@ -319,37 +277,14 @@ fn prism(inst: &Path) -> Meta {
             meta.loader = Some(Loader::Vanilla);
         }
     }
-    meta.icon = ini_value(&cfg, "iconKey")
-        .filter(|k| is_plain_file_name(k))
-        .and_then(|key| {
-            let icons = inst.parent()?.parent()?.join("icons");
-            ["png", "jpg", "gif", "webp"]
-                .iter()
-                .map(|ext| icons.join(format!("{key}.{ext}")))
-                .find(|p| p.is_file())
-        });
+    meta.icon = ini_value(&cfg, "iconKey").filter(|k| is_plain_file_name(k)).and_then(|key| {
+        let icons = inst.parent()?.parent()?.join("icons");
+        ["png", "jpg", "gif", "webp"]
+            .iter()
+            .map(|ext| icons.join(format!("{key}.{ext}")))
+            .find(|p| p.is_file())
+    });
     meta
-}
-
-/// Icon names come from other apps' files, which a downloaded modpack can control:
-/// allow only a bare name, never `..`, separators, drive prefixes or network paths.
-fn is_plain_file_name(s: &str) -> bool {
-    !s.contains(['/', '\\', ':']) && Path::new(s).file_name().is_some_and(|n| n == s)
-}
-
-/// A path on a local disk. Touching a `\\server\share` path makes Windows try to sign in
-/// to that server, which can leak the user's credentials hash.
-pub fn is_local_path(p: &Path) -> bool {
-    #[cfg(windows)]
-    {
-        use std::path::{Component, Prefix};
-        matches!(p.components().next(), Some(Component::Prefix(pre))
-            if matches!(pre.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
-    }
-    #[cfg(not(windows))]
-    {
-        p.is_absolute()
-    }
 }
 
 fn ini_value(text: &str, key: &str) -> Option<String> {
@@ -364,21 +299,12 @@ fn ini_value(text: &str, key: &str) -> Option<String> {
 fn curseforge(v: &Value, folder: String) -> Meta {
     let mc_version = str_of(&v["gameVersion"]);
     // e.g. "fabric-0.15.7-1.20.4", "forge-47.2.0", "neoforge-21.0.1"
-    let mut parts = v["baseModLoader"]["name"]
-        .as_str()
-        .unwrap_or_default()
-        .split('-');
-    let loader = parts
-        .next()
-        .and_then(Loader::parse)
-        .or(mc_version.as_ref().map(|_| Loader::Vanilla));
+    let mut parts = v["baseModLoader"]["name"].as_str().unwrap_or_default().split('-');
+    let loader = parts.next().and_then(Loader::parse).or(mc_version.as_ref().map(|_| Loader::Vanilla));
     Meta {
         name: str_of(&v["name"]).unwrap_or(folder),
         launcher: Launcher::CurseForge,
-        loader_version: parts
-            .next()
-            .filter(|_| loader != Some(Loader::Vanilla))
-            .map(String::from),
+        loader_version: parts.next().filter(|_| loader != Some(Loader::Vanilla)).map(String::from),
         mc_version,
         loader,
         icon: None,
@@ -451,25 +377,15 @@ fn read_json(path: &Path) -> Option<Value> {
 }
 
 fn str_of(v: &Value) -> Option<String> {
-    v.as_str()
-        .map(str::trim)
-        .filter(|s| !s.is_empty())
-        .map(String::from)
+    v.as_str().map(str::trim).filter(|s| !s.is_empty()).map(String::from)
 }
 
 fn name_of(p: &Path) -> String {
-    p.file_name()
-        .map(|n| n.to_string_lossy().into_owned())
-        .unwrap_or_default()
+    p.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default()
 }
 
 fn subdirs(dir: &Path) -> impl Iterator<Item = PathBuf> {
-    fs::read_dir(dir)
-        .into_iter()
-        .flatten()
-        .flatten()
-        .map(|e| e.path())
-        .filter(|p| p.is_dir())
+    fs::read_dir(dir).into_iter().flatten().flatten().map(|e| e.path()).filter(|p| p.is_dir())
 }
 
 #[cfg(test)]
@@ -489,20 +405,14 @@ mod tests {
     }
 
     fn bases(root: &Path) -> Bases {
-        Bases {
-            data: root.join("data"),
-            home: root.join("home"),
-        }
+        Bases { data: root.join("data"), home: root.join("home") }
     }
 
     #[test]
     fn prism_reads_pack_and_cfg_and_icon() {
         let root = temp("prism");
         let inst = root.join("data/PrismLauncher/instances/Pack");
-        write(
-            inst.join("instance.cfg"),
-            "[General]\nname=My Pack\niconKey=cool\n",
-        );
+        write(inst.join("instance.cfg"), "[General]\nname=My Pack\niconKey=cool\n");
         write(
             inst.join("mmc-pack.json"),
             r#"{"components":[{"uid":"net.minecraft","version":"26.4"},{"uid":"net.fabricmc.fabric-loader","version":"0.20.1"}]}"#,
@@ -527,15 +437,9 @@ mod tests {
     #[test]
     fn prism_without_loader_is_vanilla_and_honours_instance_dir() {
         let root = temp("prism-cfg");
-        write(
-            root.join("data/PrismLauncher/prismlauncher.cfg"),
-            "InstanceDir=elsewhere\n",
-        );
+        write(root.join("data/PrismLauncher/prismlauncher.cfg"), "InstanceDir=elsewhere\n");
         let inst = root.join("data/PrismLauncher/elsewhere/Plain");
-        write(
-            inst.join("mmc-pack.json"),
-            r#"{"components":[{"uid":"net.minecraft","version":"1.20.1"}]}"#,
-        );
+        write(inst.join("mmc-pack.json"), r#"{"components":[{"uid":"net.minecraft","version":"1.20.1"}]}"#);
         write(inst.join("minecraft/options.txt"), "");
         let b = bases(&root);
         let dirs = scan(&b);
@@ -565,10 +469,7 @@ mod tests {
         assert_eq!(dirs, vec![app.join("profiles/Fabric 26.4")]);
         let m = detect(&dirs[0], &b);
         assert_eq!(m.launcher, Launcher::Modrinth);
-        assert_eq!(
-            (m.mc_version.as_deref(), m.loader),
-            (Some("26.4"), Some(Loader::Fabric))
-        );
+        assert_eq!((m.mc_version.as_deref(), m.loader), (Some("26.4"), Some(Loader::Fabric)));
     }
 
     #[test]
@@ -584,10 +485,7 @@ mod tests {
         .unwrap();
         drop(conn);
         let m = detect(&app.join("profiles/Old"), &bases(&root));
-        assert_eq!(
-            (m.name.as_str(), m.loader),
-            ("Old Pack", Some(Loader::NeoForge))
-        );
+        assert_eq!((m.name.as_str(), m.loader), ("Old Pack", Some(Loader::NeoForge)));
     }
 
     #[test]
@@ -597,20 +495,12 @@ mod tests {
         )
         .unwrap();
         let m = curseforge(&v, "x".into());
-        assert_eq!(
-            (m.loader, m.loader_version.as_deref()),
-            (Some(Loader::Fabric), Some("0.15.7"))
-        );
-        let v: Value = serde_json::from_str(
-            r#"{"gameVersion":"1.20.1","baseModLoader":{"name":"forge-47.2.0"}}"#,
-        )
-        .unwrap();
-        assert_eq!(
-            curseforge(&v, "x".into()).loader_version.as_deref(),
-            Some("47.2.0")
-        );
+        assert_eq!((m.loader, m.loader_version.as_deref()), (Some(Loader::Fabric), Some("0.15.7")));
         let v: Value =
-            serde_json::from_str(r#"{"gameVersion":"26.4","baseModLoader":null}"#).unwrap();
+            serde_json::from_str(r#"{"gameVersion":"1.20.1","baseModLoader":{"name":"forge-47.2.0"}}"#)
+                .unwrap();
+        assert_eq!(curseforge(&v, "x".into()).loader_version.as_deref(), Some("47.2.0"));
+        let v: Value = serde_json::from_str(r#"{"gameVersion":"26.4","baseModLoader":null}"#).unwrap();
         assert_eq!(curseforge(&v, "x".into()).loader, Some(Loader::Vanilla));
     }
 
@@ -631,10 +521,7 @@ mod tests {
         assert_eq!(dirs, vec![inst.join("instance")]);
         let m = detect(&dirs[0], &b);
         assert_eq!(m.launcher, Launcher::GdLauncher);
-        assert_eq!(
-            (m.mc_version.as_deref(), m.loader),
-            (Some("26.3"), Some(Loader::Fabric))
-        );
+        assert_eq!((m.mc_version.as_deref(), m.loader), (Some("26.3"), Some(Loader::Fabric)));
         assert_eq!(m.icon, Some(inst.join("icon.png")));
         assert_eq!(resolve_game_dir(&inst).unwrap(), inst.join("instance"));
     }
@@ -655,39 +542,10 @@ mod tests {
     fn resolve_accepts_mods_folder_and_rejects_random_dirs() {
         let root = temp("resolve");
         write(root.join("inst/mods/a.jar"), "");
-        assert_eq!(
-            resolve_game_dir(&root.join("inst/mods")).unwrap(),
-            root.join("inst")
-        );
+        assert_eq!(resolve_game_dir(&root.join("inst/mods")).unwrap(), root.join("inst"));
         fs::create_dir_all(root.join("empty")).unwrap();
         assert!(resolve_game_dir(&root.join("empty")).is_err());
         assert!(resolve_game_dir(&root.join("nope")).is_err());
-    }
-
-    #[test]
-    fn icon_names_and_paths_are_contained() {
-        assert!(is_plain_file_name("cool") && is_plain_file_name("icon.png"));
-        for bad in [
-            "",
-            ".",
-            "..",
-            "../x",
-            "a/b",
-            r"a\b",
-            r"\\srv\share\x",
-            "C:x",
-            "C:/x",
-            "/etc/x",
-        ] {
-            assert!(!is_plain_file_name(bad), "{bad}");
-        }
-        #[cfg(windows)]
-        {
-            assert!(is_local_path(Path::new(r"C:\Users\x\icon.png")));
-            assert!(!is_local_path(Path::new(r"\\evil\share\icon.png")));
-            assert!(!is_local_path(Path::new(r"\\?\UNC\evil\share\icon.png")));
-            assert!(!is_local_path(Path::new("relative.png")));
-        }
     }
 
     #[test]
@@ -704,14 +562,12 @@ mod tests {
     #[test]
     #[ignore]
     fn scan_this_machine() {
-        let home = PathBuf::from(
-            std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap(),
-        );
+        let home =
+            PathBuf::from(std::env::var_os(if cfg!(windows) { "USERPROFILE" } else { "HOME" }).unwrap());
         let data = if cfg!(windows) {
             PathBuf::from(std::env::var_os("APPDATA").unwrap())
         } else {
-            std::env::var_os("XDG_DATA_HOME")
-                .map_or_else(|| home.join(".local/share"), PathBuf::from)
+            std::env::var_os("XDG_DATA_HOME").map_or_else(|| home.join(".local/share"), PathBuf::from)
         };
         let b = Bases { data, home };
         for dir in scan(&b) {

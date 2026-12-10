@@ -47,14 +47,10 @@ impl Default for Settings {
 impl Settings {
     fn validate(&self) -> AppResult<()> {
         if !(1..=16).contains(&self.download_concurrency) {
-            return Err(AppError::Invalid(
-                "Download concurrency must be 1–16".into(),
-            ));
+            return Err(AppError::Invalid("Download concurrency must be 1–16".into()));
         }
         if self.allowed_channels.is_empty() {
-            return Err(AppError::Invalid(
-                "Allow at least one release channel".into(),
-            ));
+            return Err(AppError::Invalid("Allow at least one release channel".into()));
         }
         Ok(())
     }
@@ -63,9 +59,8 @@ impl Settings {
 const KEY: &str = "settings";
 
 pub fn load(conn: &Connection) -> AppResult<Settings> {
-    let raw: Option<String> = conn
-        .query_row("SELECT value FROM kv WHERE key = ?1", [KEY], |r| r.get(0))
-        .optional()?;
+    let raw: Option<String> =
+        conn.query_row("SELECT value FROM kv WHERE key = ?1", [KEY], |r| r.get(0)).optional()?;
     Ok(match raw {
         Some(s) => serde_json::from_str(&s)?,
         None => Settings::default(),
@@ -112,37 +107,13 @@ mod tests {
     #[test]
     fn rejects_invalid() {
         let conn = crate::db::memory();
-        assert!(
-            save(
-                &conn,
-                &Settings {
-                    download_concurrency: 0,
-                    ..Default::default()
-                }
-            )
-            .is_err()
-        );
-        assert!(
-            save(
-                &conn,
-                &Settings {
-                    allowed_channels: vec![],
-                    ..Default::default()
-                }
-            )
-            .is_err()
-        );
+        assert!(save(&conn, &Settings { download_concurrency: 0, ..Default::default() }).is_err());
+        assert!(save(&conn, &Settings { allowed_channels: vec![], ..Default::default() }).is_err());
     }
 
     #[test]
     fn partial_json_uses_defaults() {
         let s: Settings = serde_json::from_str(r#"{"theme":"light"}"#).unwrap();
-        assert_eq!(
-            s,
-            Settings {
-                theme: Theme::Light,
-                ..Default::default()
-            }
-        );
+        assert_eq!(s, Settings { theme: Theme::Light, ..Default::default() });
     }
 }

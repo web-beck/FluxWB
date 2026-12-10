@@ -14,6 +14,7 @@ pub use detect::{Loader, Meta};
 
 use crate::db::Db;
 use crate::error::{AppError, AppResult};
+use crate::util;
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -72,28 +73,20 @@ fn all(conn: &Connection) -> AppResult<Vec<Instance>> {
 
 fn get(conn: &Connection, id: i64) -> AppResult<Instance> {
     let r: Option<(String, String, bool)> = conn
-        .query_row(
-            "SELECT path, meta, meta_locked FROM instances WHERE id = ?1",
-            [id],
-            |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?)),
-        )
+        .query_row("SELECT path, meta, meta_locked FROM instances WHERE id = ?1", [id], |r| {
+            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
+        })
         .optional()?;
-    let (path, meta, locked) =
-        r.ok_or_else(|| AppError::Invalid("That instance no longer exists".into()))?;
+    let (path, meta, locked) = r.ok_or_else(|| AppError::Invalid("That instance no longer exists".into()))?;
     row(id, path, meta, locked)
 }
 
 fn insert(conn: &Connection, path: &Path, meta: &Meta) -> AppResult<i64> {
     let path = path.to_string_lossy();
-    let exists: Option<i64> = conn
-        .query_row("SELECT id FROM instances WHERE path = ?1", [&path], |r| {
-            r.get(0)
-        })
-        .optional()?;
+    let exists: Option<i64> =
+        conn.query_row("SELECT id FROM instances WHERE path = ?1", [&path], |r| r.get(0)).optional()?;
     if exists.is_some() {
-        return Err(AppError::Invalid(
-            "That instance is already in your list".into(),
-        ));
+        return Err(AppError::Invalid("That instance is already in your list".into()));
     }
     conn.execute(
         "INSERT INTO instances (path, meta) VALUES (?1, ?2)",
@@ -112,50 +105,15 @@ fn save(conn: &Connection, id: i64, meta: &Meta, locked: bool) -> AppResult<()> 
 
 fn bases(app: &AppHandle) -> AppResult<detect::Bases> {
     let p = app.path();
-    Ok(detect::Bases {
-        data: p.data_dir()?,
-        home: p.home_dir()?,
-    })
+    Ok(detect::Bases { data: p.data_dir()?, home: p.home_dir()? })
 }
 
-/// Small images only, inlined so the webview never needs file access.
+/// Small local images only; see `util::is_local_path` for why network paths are refused.
 fn icon_url(path: &Path) -> Option<String> {
-    if !detect::is_local_path(path) {
+    if !util::is_local_path(path) || fs::metadata(path).ok()?.len() > 512 * 1024 {
         return None;
     }
-    let mime = match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
-        "png" => "image/png",
-        "jpg" | "jpeg" => "image/jpeg",
-        "gif" => "image/gif",
-        "webp" => "image/webp",
-        _ => return None,
-    };
-    if fs::metadata(path).ok()?.len() > 512 * 1024 {
-        return None;
-    }
-    Some(format!(
-        "data:{mime};base64,{}",
-        base64(&fs::read(path).ok()?)
-    ))
-}
-
-fn base64(bytes: &[u8]) -> String {
-    const T: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
-    let mut out = String::with_capacity(bytes.len().div_ceil(3) * 4);
-    for chunk in bytes.chunks(3) {
-        let n = chunk
-            .iter()
-            .enumerate()
-            .fold(0u32, |acc, (i, &b)| acc | u32::from(b) << (16 - 8 * i));
-        for i in 0..4 {
-            out.push(if i <= chunk.len() {
-                T[(n >> (18 - 6 * i) & 63) as usize] as char
-            } else {
-                '='
-            });
-        }
-    }
-    out
+    util::image_data_url(&fs::read(path).ok()?, &path.to_string_lossy())
 }
 
 fn blank(s: Option<String>) -> Option<String> {
@@ -171,10 +129,7 @@ pub fn list_instances(db: State<Db>) -> AppResult<Vec<Instance>> {
 pub async fn scan_instances(app: AppHandle) -> AppResult<Vec<Found>> {
     let b = bases(&app)?;
     let found = tauri::async_runtime::spawn_blocking(move || {
-        detect::scan(&b)
-            .into_iter()
-            .map(|p| (detect::detect(&p, &b), p))
-            .collect::<Vec<_>>()
+        detect::scan(&b).into_iter().map(|p| (detect::detect(&p, &b), p)).collect::<Vec<_>>()
     })
     .await
     .map_err(|e| AppError::Invalid(format!("scan failed: {e}")))?;
@@ -185,17 +140,9 @@ pub async fn scan_instances(app: AppHandle) -> AppResult<Vec<Found>> {
         .into_iter()
         .map(|(meta, path)| {
             let added_id = conn
-                .query_row(
-                    "SELECT id FROM instances WHERE path = ?1",
-                    [path.to_string_lossy()],
-                    |r| r.get(0),
-                )
+                .query_row("SELECT id FROM instances WHERE path = ?1", [path.to_string_lossy()], |r| r.get(0))
                 .optional()?;
-            Ok(Found {
-                path,
-                meta,
-                added_id,
-            })
+            Ok(Found { path, meta, added_id })
         })
         .collect()
 }
@@ -225,11 +172,7 @@ pub fn update_instance(db: State<Db>, id: i64, edit: InstanceEdit) -> AppResult<
         ..current.meta.clone()
     };
     let changed_by_hand = (&meta.mc_version, meta.loader, &meta.loader_version)
-        != (
-            &current.meta.mc_version,
-            current.meta.loader,
-            &current.meta.loader_version,
-        );
+        != (&current.meta.mc_version, current.meta.loader, &current.meta.loader_version);
     save(&conn, id, &meta, current.meta_locked || changed_by_hand)?;
     get(&conn, id)
 }
@@ -240,19 +183,14 @@ pub fn update_instance(db: State<Db>, id: i64, edit: InstanceEdit) -> AppResult<
 pub fn redetect_instance(app: AppHandle, db: State<Db>, id: i64) -> AppResult<Instance> {
     let conn = db.0.lock().unwrap();
     let current = get(&conn, id)?;
-    let meta = Meta {
-        name: current.meta.name,
-        ..detect::detect(&current.path, &bases(&app)?)
-    };
+    let meta = Meta { name: current.meta.name, ..detect::detect(&current.path, &bases(&app)?) };
     save(&conn, id, &meta, false)?;
     get(&conn, id)
 }
 
 #[tauri::command]
 pub fn remove_instance(db: State<Db>, id: i64) -> AppResult<()> {
-    db.0.lock()
-        .unwrap()
-        .execute("DELETE FROM instances WHERE id = ?1", [id])?;
+    db.0.lock().unwrap().execute("DELETE FROM instances WHERE id = ?1", [id])?;
     Ok(())
 }
 
@@ -261,26 +199,9 @@ mod tests {
     use super::*;
 
     #[test]
-    fn base64_matches_rfc4648() {
-        for (input, want) in [
-            ("", ""),
-            ("M", "TQ=="),
-            ("Ma", "TWE="),
-            ("Man", "TWFu"),
-            ("foobar", "Zm9vYmFy"),
-        ] {
-            assert_eq!(base64(input.as_bytes()), want);
-        }
-    }
-
-    #[test]
     fn insert_rejects_duplicates_and_roundtrips() {
         let conn = crate::db::memory();
-        let meta = Meta {
-            name: "A".into(),
-            loader: Some(Loader::Quilt),
-            ..Default::default()
-        };
+        let meta = Meta { name: "A".into(), loader: Some(Loader::Quilt), ..Default::default() };
         let id = insert(&conn, Path::new("/x/a"), &meta).unwrap();
         assert!(insert(&conn, Path::new("/x/a"), &meta).is_err());
         let got = get(&conn, id).unwrap();
