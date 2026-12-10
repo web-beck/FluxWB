@@ -5,6 +5,7 @@ import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, type Channel, type SecretName, type Settings } from "../lib/api";
 import { t, type MessageKey } from "../lib/i18n";
 import { useSaveSettings, useSettings } from "../hooks/useSettings";
+import { ErrorText } from "../components/ui";
 
 const CHANNELS: Channel[] = ["release", "beta", "alpha"];
 const SCHEDULES = [0, 6, 12, 24];
@@ -277,13 +278,5 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
       </div>
       {children}
     </div>
-  );
-}
-
-function ErrorText({ children }: { children: ReactNode }) {
-  return (
-    <p role="alert" className="text-xs text-danger">
-      {children}
-    </p>
   );
 }

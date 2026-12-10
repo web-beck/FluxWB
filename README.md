@@ -2,7 +2,7 @@
 
 A desktop mod manager and updater for Minecraft on Windows and Linux. It works with instances from any launcher (Modrinth App, Prism/MultiMC, CurseForge, vanilla and others), pulls mods from Modrinth, CurseForge and GitHub, and can sync mods and settings between instances.
 
-> Early development. See [PROGRESS.md](PROGRESS.md) for what works today.
+> Early development: most features below are not built yet.
 
 ## Features (planned)
 

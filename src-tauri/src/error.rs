@@ -9,6 +9,8 @@ pub enum AppError {
     #[error("keychain error: {0}")]
     Keyring(#[from] keyring::Error),
     #[error("{0}")]
+    Tauri(#[from] tauri::Error),
+    #[error("{0}")]
     Invalid(String),
 }
 

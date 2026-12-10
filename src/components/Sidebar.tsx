@@ -1,9 +1,12 @@
 import { t, type MessageKey } from "../lib/i18n";
+import { describe, useInstances } from "../hooks/useInstances";
 import { useUi, type View } from "../store";
+import { Button, ErrorText, InstanceIcon, inputClass } from "./ui";
 
 export function Sidebar() {
   const query = useUi((s) => s.instanceQuery);
   const setQuery = useUi((s) => s.setInstanceQuery);
+  const openDialog = useUi((s) => s.openDialog);
 
   return (
     <aside className="flex w-64 shrink-0 flex-col border-r border-line bg-surface">
@@ -12,26 +15,77 @@ export function Sidebar() {
         <span className="text-[15px] font-semibold tracking-tight">{t("app.name")}</span>
       </div>
 
-      <div className="px-3">
+      <div className="space-y-2 px-3">
         <input
           type="search"
           value={query}
           onChange={(e) => setQuery(e.target.value)}
           placeholder={t("instances.search")}
           aria-label={t("instances.search")}
-          className="w-full rounded-md border border-line bg-bg px-3 py-1.5 text-sm placeholder:text-muted"
+          className={inputClass}
         />
+        <div className="grid grid-cols-2 gap-2">
+          <Button onClick={() => openDialog("add")}>{t("instances.add")}</Button>
+          <Button onClick={() => openDialog("scan")}>{t("instances.scan")}</Button>
+        </div>
       </div>
 
-      <nav aria-label="Instances" className="flex-1 overflow-y-auto px-3 py-3">
-        <p className="px-1 text-xs leading-relaxed text-muted">{t("instances.empty")}</p>
-      </nav>
+      <InstanceList />
 
       <div className="border-t border-line p-2">
         <NavButton view="settings" label="nav.settings" />
         <NavButton view="logs" label="nav.logs" />
       </div>
     </aside>
+  );
+}
+
+function InstanceList() {
+  const { data, error } = useInstances();
+  const query = useUi((s) => s.instanceQuery.trim().toLowerCase());
+  const selectedId = useUi((s) => s.selectedInstanceId);
+  const select = useUi((s) => s.selectInstance);
+  const view = useUi((s) => s.view);
+  const setView = useUi((s) => s.setView);
+
+  const shown = data?.filter((i) => i.name.toLowerCase().includes(query)) ?? [];
+
+  return (
+    <nav aria-label="Instances" className="flex-1 overflow-y-auto px-2 py-3">
+      {error && <ErrorText>{String(error)}</ErrorText>}
+      {data && shown.length === 0 && (
+        <p className="px-2 text-xs text-muted">{t(data.length ? "instances.noMatch" : "instances.empty")}</p>
+      )}
+      <ul className="space-y-0.5">
+        {shown.map((i) => {
+          const active = i.id === selectedId;
+          return (
+            <li key={i.id}>
+              <button
+                type="button"
+                onClick={() => {
+                  select(i.id);
+                  if (view === "settings" || view === "logs") setView("library");
+                }}
+                aria-current={active ? "true" : undefined}
+                title={i.path}
+                className={`flex w-full items-center gap-2.5 rounded-lg px-2 py-1.5 text-left ${
+                  active ? "bg-raised" : "hover:bg-raised/60"
+                }`}
+              >
+                <InstanceIcon name={i.name} url={i.iconUrl} />
+                <span className="min-w-0">
+                  <span className={`block truncate text-sm ${active ? "font-medium" : ""}`}>{i.name}</span>
+                  <span className={`block truncate text-xs ${i.missing ? "text-danger" : "text-muted"}`}>
+                    {i.missing ? t("instances.missing") : describe({ ...i, loaderVersion: null })}
+                  </span>
+                </span>
+              </button>
+            </li>
+          );
+        })}
+      </ul>
+    </nav>
   );
 }
 

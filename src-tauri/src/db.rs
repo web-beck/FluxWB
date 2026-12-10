@@ -8,7 +8,15 @@ use crate::error::AppResult;
 pub struct Db(pub Mutex<Connection>);
 
 /// Each entry upgrades the schema by one version; never edit a shipped entry, append a new one.
-const MIGRATIONS: &[&str] = &["CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);"];
+const MIGRATIONS: &[&str] = &[
+    "CREATE TABLE kv (key TEXT PRIMARY KEY, value TEXT NOT NULL);",
+    "CREATE TABLE instances (
+        id INTEGER PRIMARY KEY,
+        path TEXT NOT NULL UNIQUE,
+        meta TEXT NOT NULL,
+        meta_locked INTEGER NOT NULL DEFAULT 0
+    );",
+];
 
 pub fn open(path: &Path) -> AppResult<Connection> {
     let conn = Connection::open(path)?;

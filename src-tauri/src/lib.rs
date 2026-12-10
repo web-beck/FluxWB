@@ -1,6 +1,7 @@
 mod datadir;
 mod db;
 mod error;
+mod instances;
 mod secrets;
 mod settings;
 
@@ -30,6 +31,12 @@ pub fn run() {
             secrets::clear_secret,
             datadir::get_data_dir,
             datadir::move_data_dir,
+            instances::list_instances,
+            instances::scan_instances,
+            instances::add_instance,
+            instances::update_instance,
+            instances::redetect_instance,
+            instances::remove_instance,
         ])
         .run(tauri::generate_context!())
         .expect("error while running FluxWB");
