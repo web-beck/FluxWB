@@ -16,6 +16,7 @@ mod settings;
 mod snapshots;
 mod sources;
 mod sync;
+mod transfer;
 mod updates;
 mod util;
 
@@ -94,6 +95,8 @@ pub fn run() {
             links::set_github_pattern,
             links::github_link,
             links::github_unlink,
+            transfer::export_instance,
+            transfer::import_mrpack,
             sync::sync_preview,
             sync::sync_apply,
             sync::list_sync_profiles,

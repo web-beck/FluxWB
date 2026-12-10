@@ -192,7 +192,7 @@ export interface Snapshot {
   id: number;
   instanceId: number;
   createdAt: number;
-  label: "update" | "install" | "sync";
+  label: "update" | "install" | "sync" | "import";
   entries: SnapshotEntry[];
 }
 
@@ -360,6 +360,12 @@ export interface SyncProfile {
   spec: SyncSpec;
 }
 
+export type ExportFormat = "mrpack" | "json" | "text" | "csv";
+
+export interface ImportResult extends BatchResult {
+  instanceId: number;
+}
+
 export interface Problem {
   kind: "duplicate" | "missing" | "loader" | "version" | "incompatible";
   title: string;
@@ -473,6 +479,17 @@ export const api = {
   listSyncProfiles: () => invoke<SyncProfile[]>("list_sync_profiles"),
   saveSyncProfile: (name: string, spec: SyncSpec) => invoke<null>("save_sync_profile", { name, spec }),
   deleteSyncProfile: (id: number) => invoke<null>("delete_sync_profile", { id }),
+  /** Writes to `path`, which the user picked in a save dialog. */
+  exportInstance: (
+    instanceId: number,
+    jobId: string,
+    format: ExportFormat,
+    path: string,
+    includeConfig: boolean,
+  ) => invoke<null>("export_instance", { instanceId, jobId, format, path, includeConfig }),
+  /** Into an existing instance (`into`) or a new empty folder (`newDir`). */
+  importMrpack: (jobId: string, file: string, into: number | null, newDir: string | null) =>
+    invoke<ImportResult>("import_mrpack", { jobId, file, into, newDir }),
   listProblems: (instanceId: number, jobId: string) =>
     invoke<Problem[]>("list_problems", { instanceId, jobId }),
   getLogs: () => invoke<LogLine[]>("get_logs"),

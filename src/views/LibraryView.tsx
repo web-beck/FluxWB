@@ -3,7 +3,7 @@ import { useMutation } from "@tanstack/react-query";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { join } from "@tauri-apps/api/path";
-import { ExternalLink, FolderOpen, Link2, RefreshCw, Trash2, Unlink } from "lucide-react";
+import { Download, ExternalLink, FolderOpen, Link2, RefreshCw, Trash2, Unlink, Upload } from "lucide-react";
 import {
   api,
   CONTENT_DIRS,
@@ -25,6 +25,7 @@ import {
 import { Button, ErrorText, IconButton, InstanceIcon, Progress, Switch, inputClass } from "../components/ui";
 import { Modal } from "../components/Modal";
 import { ProblemsBanner } from "../components/ProblemsBanner";
+import { ExportDialog, ImportDialog } from "../components/TransferDialogs";
 
 export function LibraryView({ instance }: { instance: Instance }) {
   const { query, refresh, jobId, cancel } = useContent(instance.id);
@@ -35,6 +36,7 @@ export function LibraryView({ instance }: { instance: Instance }) {
   const [sortDesc, setSortDesc] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [linking, setLinking] = useState<ContentItem | null>(null);
+  const [transfer, setTransfer] = useState<"export" | "import" | null>(null);
 
   const items = useMemo(() => query.data?.items ?? [], [query.data]);
   const shown = useMemo(() => {
@@ -125,6 +127,14 @@ export function LibraryView({ instance }: { instance: Instance }) {
           aria-label={t("library.search")}
           className={`${inputClass} ml-auto max-w-64`}
         />
+        <Button onClick={() => setTransfer("import")}>
+          <Download className="mr-1.5 inline size-3.5" aria-hidden />
+          {t("import.button")}
+        </Button>
+        <Button onClick={() => setTransfer("export")}>
+          <Upload className="mr-1.5 inline size-3.5" aria-hidden />
+          {t("export.button")}
+        </Button>
         <Button onClick={() => refresh.mutate()} disabled={busy}>
           <RefreshCw className={`mr-1.5 inline size-3.5 ${busy ? "animate-spin" : ""}`} aria-hidden />
           {t("library.refresh")}
@@ -226,6 +236,8 @@ export function LibraryView({ instance }: { instance: Instance }) {
           <Button onClick={() => setSelected(new Set())}>{t("action.selectNone")}</Button>
         </div>
       )}
+      <ExportDialog instance={instance} open={transfer === "export"} onClose={() => setTransfer(null)} />
+      <ImportDialog instance={instance} open={transfer === "import"} onClose={() => setTransfer(null)} />
       <LinkDialog
         instance={instance}
         item={linking}

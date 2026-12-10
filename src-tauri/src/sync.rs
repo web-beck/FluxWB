@@ -200,6 +200,11 @@ fn walk(root: &Path, paths: &[String], filter: &Filter) -> AppResult<BTreeMap<St
     Ok(out)
 }
 
+/// Every file under `paths` in `root`, instance-relative, never following links.
+pub fn list_files(root: &Path, paths: &[String]) -> AppResult<Vec<String>> {
+    Ok(walk(root, paths, &Filter::new(&[], &[])?)?.into_keys().collect())
+}
+
 /// Compares two file lists. `same` checks contents when sizes match but times differ.
 fn diff_files(
     src: &BTreeMap<String, FileInfo>,

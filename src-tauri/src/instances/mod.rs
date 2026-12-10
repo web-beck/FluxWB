@@ -10,7 +10,7 @@ use rusqlite::{Connection, OptionalExtension, params};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
 
-pub use detect::{Loader, Meta};
+pub use detect::{Launcher, Loader, Meta};
 
 use crate::db::Db;
 use crate::error::{AppError, AppResult};
@@ -93,6 +93,11 @@ fn insert(conn: &Connection, path: &Path, meta: &Meta) -> AppResult<i64> {
         (&path, serde_json::to_string(meta)?),
     )?;
     Ok(conn.last_insert_rowid())
+}
+
+/// Adds a folder FluxWB just made (e.g. for an imported modpack) with known metadata.
+pub fn create(conn: &Connection, path: &Path, meta: &Meta) -> AppResult<i64> {
+    insert(conn, path, meta)
 }
 
 fn save(conn: &Connection, id: i64, meta: &Meta, locked: bool) -> AppResult<()> {
