@@ -192,7 +192,7 @@ export interface Snapshot {
   id: number;
   instanceId: number;
   createdAt: number;
-  label: "update" | "install";
+  label: "update" | "install" | "sync";
   entries: SnapshotEntry[];
 }
 
@@ -313,6 +313,53 @@ export interface InstallPlan {
   warnings: string[];
 }
 
+export type SyncMode = "copy" | "mirror" | "smart";
+export type ConflictPolicy = "newer" | "source" | "skip" | "ask";
+
+export interface SyncSpec {
+  sourceId: number;
+  targetIds: number[];
+  /** Instance-relative files or folders. */
+  paths: string[];
+  /** Globs; without a `/` they match the file name. */
+  include: string[];
+  exclude: string[];
+  mode: SyncMode;
+  conflict: ConflictPolicy;
+}
+
+export type SyncStatus = "added" | "updated" | "conflict" | "deleted" | "unchanged" | "incompatible";
+
+export interface SyncChange {
+  path: string;
+  status: SyncStatus;
+  title: string | null;
+  size: number;
+  sourceMtime: number | null;
+  targetMtime: number | null;
+  note: string | null;
+  /** Smart sync: the version that will be downloaded. */
+  version: string | null;
+}
+
+export interface TargetDiff {
+  targetId: number;
+  changes: SyncChange[];
+}
+
+export interface TargetResult {
+  targetId: number;
+  snapshotId: number | null;
+  done: number;
+  failed: { fileName: string; error: string }[];
+}
+
+export interface SyncProfile {
+  id: number;
+  name: string;
+  spec: SyncSpec;
+}
+
 export interface Suggestion {
   hit: Hit;
   /** Title of the installed mod that led to it. */
@@ -404,6 +451,13 @@ export const api = {
     jobId: string,
     picks: { source: SourceKind; projectId: string; versionId: string }[],
   ) => invoke<BatchResult>("install_versions", { instanceId, jobId, picks }),
+  syncPreview: (jobId: string, spec: SyncSpec) => invoke<TargetDiff[]>("sync_preview", { jobId, spec }),
+  /** `overwrite`: per target id, the conflicting paths the user chose to overwrite. */
+  syncApply: (jobId: string, spec: SyncSpec, overwrite: Record<number, string[]>) =>
+    invoke<TargetResult[]>("sync_apply", { jobId, spec, overwrite }),
+  listSyncProfiles: () => invoke<SyncProfile[]>("list_sync_profiles"),
+  saveSyncProfile: (name: string, spec: SyncSpec) => invoke<null>("save_sync_profile", { name, spec }),
+  deleteSyncProfile: (id: number) => invoke<null>("delete_sync_profile", { id }),
   recommendations: (instanceId: number, jobId: string, kind: ContentKind) =>
     invoke<Recommendations>("recommendations", { instanceId, jobId, kind }),
   /** `pattern` null uses the one saved for the repo in this instance. */

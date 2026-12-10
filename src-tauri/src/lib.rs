@@ -13,6 +13,7 @@ mod secrets;
 mod settings;
 mod snapshots;
 mod sources;
+mod sync;
 mod updates;
 mod util;
 
@@ -90,6 +91,11 @@ pub fn run() {
             links::set_github_pattern,
             links::github_link,
             links::github_unlink,
+            sync::sync_preview,
+            sync::sync_apply,
+            sync::list_sync_profiles,
+            sync::save_sync_profile,
+            sync::delete_sync_profile,
             snapshots::list_snapshots,
             snapshots::rollback_snapshot,
             snapshots::delete_snapshot,

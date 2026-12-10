@@ -72,6 +72,12 @@ const MIGRATIONS: &[&str] = &[
         pattern TEXT NOT NULL,
         PRIMARY KEY (instance_id, repo)
     );",
+    // Saved instance sync setups.
+    "CREATE TABLE sync_profiles (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE,
+        spec TEXT NOT NULL
+    );",
 ];
 
 pub fn open(path: &Path) -> AppResult<Connection> {
