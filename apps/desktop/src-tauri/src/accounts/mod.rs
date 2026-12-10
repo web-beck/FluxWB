@@ -10,13 +10,13 @@ use std::time::Duration;
 
 use keyring::Entry;
 use rusqlite::{Connection, OptionalExtension};
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
 
 use crate::db::{self, Db};
 use crate::error::{AppError, AppResult};
 use crate::jobs::Job;
-use crate::{logs, secrets, settings, util};
+use crate::{http, logs, secrets, util};
 use auth::{Endpoints, MsTokens, Poll};
 
 #[derive(Debug, Serialize)]
@@ -106,14 +106,52 @@ fn load_refresh(uuid: &str) -> AppResult<Option<String>> {
 /// Minecraft access tokens by account, with their expiry. Never written to disk.
 static SESSIONS: LazyLock<Mutex<HashMap<String, (String, i64)>>> = LazyLock::new(Default::default);
 
-fn client_id(conn: &Connection) -> AppResult<String> {
-    settings::load(conn)?
-        .msa_client_id
-        .or_else(|| option_env!("FLUXWB_MSA_CLIENT_ID").map(String::from))
-        .filter(|id| !id.trim().is_empty())
-        .ok_or_else(|| {
-            AppError::Invalid("Add your Azure app's client ID in Settings → Minecraft accounts first.".into())
-        })
+/// The FluxWB website (fluxwb.webbeck.org). `FLUXWB_API_URL` overrides it, at build time
+/// or when running, for local development.
+pub fn api_base() -> String {
+    std::env::var("FLUXWB_API_URL")
+        .ok()
+        .or_else(|| option_env!("FLUXWB_API_URL").map(String::from))
+        .unwrap_or_else(|| "https://fluxwb.webbeck.org".into())
+        .trim_end_matches('/')
+        .to_string()
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct ServerConfig {
+    msa_client_id: Option<String>,
+}
+
+static CLIENT_ID: Mutex<Option<String>> = Mutex::new(None);
+
+/// The Azure app ID for Microsoft sign-in, from the FluxWB website's `/config`, so players
+/// never enter it. A build-time `FLUXWB_MSA_CLIENT_ID` is used if the site can't be reached.
+async fn client_id(base: &str) -> AppResult<String> {
+    if let Some(id) = CLIENT_ID.lock().unwrap().clone() {
+        return Ok(id);
+    }
+    let fetched = async {
+        let res = http::send(http::CLIENT.get(format!("{base}/config"))).await?;
+        AppResult::Ok(res.json::<ServerConfig>().await?.msa_client_id)
+    }
+    .await;
+    let id = match fetched {
+        Ok(Some(id)) if !id.trim().is_empty() => id,
+        other => match option_env!("FLUXWB_MSA_CLIENT_ID") {
+            Some(id) => id.to_string(),
+            None => {
+                return Err(match other {
+                    Err(e) => {
+                        AppError::Api(format!("Couldn't reach the FluxWB server for sign-in settings: {e}"))
+                    }
+                    _ => AppError::Invalid("Microsoft sign-in isn't set up on the FluxWB server yet.".into()),
+                });
+            }
+        },
+    };
+    *CLIENT_ID.lock().unwrap() = Some(id.clone());
+    Ok(id)
 }
 
 const ACTIVE: &str = "active_account";
@@ -205,7 +243,7 @@ async fn store(app: &AppHandle, ep: &Endpoints, tokens: MsTokens) -> AppResult<A
 /// Signing in an account that's already listed refreshes it.
 #[tauri::command]
 pub async fn add_account(app: AppHandle, job_id: String) -> AppResult<Account> {
-    let client_id = db::with(&app, client_id)?;
+    let client_id = client_id(&api_base()).await?;
     let ep = Endpoints::live();
     let code = auth::device_code(&ep, &client_id).await?;
     let job = Job::start(&app, job_id.clone());
@@ -248,7 +286,7 @@ pub async fn access_token(app: &AppHandle, uuid: &str, force: bool) -> AppResult
     {
         return Ok(token);
     }
-    let client_id = db::with(app, client_id)?;
+    let client_id = client_id(&api_base()).await?;
     let ep = Endpoints::live();
     let Some(refresh) = load_refresh(uuid)? else {
         db::with(app, |c| c.execute("UPDATE accounts SET needs_login = 1 WHERE uuid = ?1", [uuid]))?;
@@ -327,6 +365,22 @@ mod tests {
             [("Alex2", false), ("Steve", true)]
         );
         assert!(find(&conn, &"c".repeat(32)).is_err());
+    }
+
+    #[test]
+    fn client_id_comes_from_the_website() {
+        let server = crate::mock_http::serve(vec![(
+            "/config",
+            serde_json::json!({ "msaClientId": "00000000-0000-0000-0000-000000000009" }).to_string(),
+        )]);
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        assert_eq!(rt.block_on(client_id(&server.base)).unwrap(), "00000000-0000-0000-0000-000000000009");
+        // Cached for the rest of the run.
+        assert_eq!(
+            rt.block_on(client_id("http://127.0.0.1:1")).unwrap(),
+            "00000000-0000-0000-0000-000000000009"
+        );
+        *CLIENT_ID.lock().unwrap() = None;
     }
 
     #[test]

@@ -73,8 +73,7 @@ If something goes wrong, **Logs → Copy debug info** copies the app version, pl
 ## Repository layout
 
 - `apps/desktop`: the Tauri app (React frontend in `src`, Rust backend in `src-tauri`)
-- `apps/api`: the FluxWB Cloud API (Axum), deployed on Railway
-- `crates/shared`: request and response types shared by the app and the API
+- The website and cloud API (WebBeck sign-in, sessions, `/config`) live in the separate [FluxWB-Website](../FluxWB-Website) project, served at `fluxwb.webbeck.org`.
 
 ## Releases
 

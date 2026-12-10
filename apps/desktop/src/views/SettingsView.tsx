@@ -32,7 +32,7 @@ export function SettingsView() {
       {save.error && <ErrorText>{String(save.error)}</ErrorText>}
 
       <Section title="settings.accounts">
-        <MinecraftAccounts settings={settings} onSave={(msaClientId) => update({ msaClientId })} />
+        <MinecraftAccounts />
       </Section>
 
       <Section title="settings.appearance">
@@ -335,17 +335,10 @@ function ClearCache() {
   );
 }
 
-function MinecraftAccounts({
-  settings,
-  onSave,
-}: {
-  settings: Settings;
-  onSave: (id: string | null) => void;
-}) {
+function MinecraftAccounts() {
   const qc = useQueryClient();
   const accounts = useAccounts();
   const openDialog = useUi((s) => s.openDialog);
-  const [clientId, setClientId] = useState(settings.msaClientId ?? "");
   const [copied, setCopied] = useState<string | null>(null);
   const refresh = () => void qc.invalidateQueries({ queryKey: accountsKey });
   const check = useMutation({ mutationFn: api.checkAccount, onSettled: refresh });
@@ -363,16 +356,6 @@ function MinecraftAccounts({
 
   return (
     <div className="space-y-3">
-      <Row label={t("settings.msaClientId")} hint={t("settings.msaClientId.hint")}>
-        <input
-          value={clientId}
-          onChange={(e) => setClientId(e.target.value)}
-          onBlur={() => onSave(clientId.trim() || null)}
-          placeholder="00000000-0000-0000-0000-000000000000"
-          aria-label={t("settings.msaClientId")}
-          className="w-80 rounded-md border border-line bg-bg px-2 py-1 font-mono text-xs"
-        />
-      </Row>
       {error && <ErrorText>{String(error)}</ErrorText>}
       <ul className="space-y-2">
         {accounts.data?.map((a) => (

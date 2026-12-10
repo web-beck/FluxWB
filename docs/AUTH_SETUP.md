@@ -21,10 +21,9 @@ Apps registered after May 2023 must be reviewed before they can get a Minecraft 
 
 ## 3. Give FluxWB the client ID
 
-Either:
+Set it once on the FluxWB website (the `FluxWB-Website` project, served at `fluxwb.webbeck.org`) as the Railway variable `MSA_CLIENT_ID`. The app reads it from `GET /config` the first time someone signs in, so players never enter it.
 
-- **In the app:** Settings → Minecraft accounts → **Azure client ID**. This is stored in FluxWB's settings.
-- **At build time:** set `FLUXWB_MSA_CLIENT_ID` when building (`FLUXWB_MSA_CLIENT_ID=<id> pnpm build`). It becomes the default when the setting is empty.
+For local builds with no website, `FLUXWB_MSA_CLIENT_ID=<id> pnpm build` bakes in a fallback. `FLUXWB_API_URL` points the app at another website, for example `http://localhost:3000` while developing it.
 
 ## How sign-in works
 

@@ -363,8 +363,6 @@
   "soon.friends": "See what your friends are playing and join them, with a FluxWB account.",
   "soon.milestone": "Coming in launcher milestone {n}.",
   "settings.accounts": "Minecraft accounts",
-  "settings.msaClientId": "Azure client ID",
-  "settings.msaClientId.hint": "The Microsoft app FluxWB signs in with. See docs/AUTH_SETUP.md.",
   "accounts.playingAs": "Playing as {name}",
   "accounts.none": "No Minecraft account",
   "accounts.add": "Add Microsoft account",

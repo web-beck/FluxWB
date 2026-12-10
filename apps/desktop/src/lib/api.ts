@@ -13,8 +13,6 @@ export interface Settings {
   /** Which copy to show when a project is on both Modrinth and CurseForge. */
   preferSource: "modrinth" | "curseforge";
   notifyUpdates: boolean;
-  /** Azure app (client) ID for Microsoft sign-in. */
-  msaClientId: string | null;
 }
 
 export interface SecretStatus {
