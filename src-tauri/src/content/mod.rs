@@ -17,7 +17,7 @@ use crate::db::{self, Db};
 use crate::error::{AppError, AppResult};
 use crate::instances::{self, Loader};
 use crate::jobs::Job;
-use crate::sources::{self, curseforge, modrinth};
+use crate::sources::{self, curseforge, github, modrinth};
 use crate::util;
 use jar::JarMeta;
 
@@ -361,6 +361,12 @@ async fn identify(app: &AppHandle, items: &mut [Item], refresh: bool) -> AppResu
     }
     for i in items.iter_mut() {
         i.remote = cache.get(&i.sha1).and_then(|(r, _)| r.clone());
+    }
+    // Last: files the user linked to a GitHub repo.
+    let unknown: Vec<&str> = items.iter().filter(|i| i.remote.is_none()).map(|i| i.sha1.as_str()).collect();
+    let links = db::with(app, |c| github::links(c, &unknown))?;
+    for i in items.iter_mut().filter(|i| i.remote.is_none()) {
+        i.remote = links.get(&i.sha1).map(github::Link::remote);
     }
     Ok(warning)
 }

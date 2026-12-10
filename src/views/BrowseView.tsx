@@ -21,9 +21,10 @@ import { useUi } from "../store";
 import { Button, ErrorText, InstanceIcon, inputClass } from "../components/ui";
 import { InstallDialog } from "../components/InstallDialog";
 import { ProjectPage } from "./ProjectPage";
+import { GitHubPanel } from "./GitHubPanel";
 
 const selectClass = "rounded-md border border-line bg-bg px-2 py-1.5 text-sm disabled:opacity-40";
-const SOURCES: SourceKind[] = ["modrinth", "curseforge"];
+const SOURCES: SourceKind[] = ["modrinth", "curseforge", "github"];
 
 function useDebounced<T>(value: T, ms: number) {
   const [v, setV] = useState(value);
@@ -67,6 +68,8 @@ export function BrowseView({ instance }: { instance: Instance }) {
 
   const keys = useQuery({ queryKey: ["secrets"], queryFn: api.secretStatus });
   const noKey = source === "curseforge" && keys.data?.curseforge === false;
+  // GitHub has no search: repos are added by URL in GitHubPanel.
+  const searchable = source !== "github" && !noKey;
   const versions = useQuery({
     queryKey: ["gameVersions"],
     queryFn: api.listGameVersions,
@@ -76,7 +79,7 @@ export function BrowseView({ instance }: { instance: Instance }) {
     queryKey: ["categories", source, kind],
     queryFn: () => api.listCategories(source, kind),
     staleTime: Infinity,
-    enabled: !noKey,
+    enabled: searchable,
   });
   const filterEnv = source === "modrinth" ? env : "any";
   const results = useInfiniteQuery({
@@ -99,7 +102,7 @@ export function BrowseView({ instance }: { instance: Instance }) {
       return last.hits.length > 0 && loaded < last.total ? loaded : undefined;
     },
     staleTime: 5 * 60_000,
-    enabled: !noKey && keys.isSuccess,
+    enabled: searchable && keys.isSuccess,
   });
   const hits = results.data?.pages.flatMap((p) => p.hits) ?? [];
 
@@ -140,31 +143,40 @@ export function BrowseView({ instance }: { instance: Instance }) {
     // CurseForge search takes a single category.
     setCategories((cs) => (on ? (source === "curseforge" ? [id] : [...cs, id]) : cs.filter((x) => x !== id)));
 
+  const sourceTabs = (
+    <div role="tablist" aria-label={t("browse.source")} className="flex gap-1 rounded-lg bg-surface p-0.5">
+      {SOURCES.map((s) => (
+        <button
+          key={s}
+          type="button"
+          role="tab"
+          aria-selected={source === s}
+          onClick={() => {
+            setSource(s);
+            reset();
+          }}
+          className={`rounded-md px-3 py-1 text-sm ${source === s ? "bg-raised font-medium" : "text-muted hover:text-fg"}`}
+        >
+          {t(`source.${s}`)}
+        </button>
+      ))}
+    </div>
+  );
+
+  if (source === "github") {
+    return (
+      <div className="flex h-full flex-col">
+        <div className="flex border-b border-line px-6 py-3">{sourceTabs}</div>
+        <GitHubPanel instance={instance} />
+      </div>
+    );
+  }
+
   return (
     <div className="flex h-full flex-col">
       <div className="space-y-2 border-b border-line px-6 py-3">
         <div className="flex flex-wrap items-center gap-3">
-          <div
-            role="tablist"
-            aria-label={t("browse.source")}
-            className="flex gap-1 rounded-lg bg-surface p-0.5"
-          >
-            {SOURCES.map((s) => (
-              <button
-                key={s}
-                type="button"
-                role="tab"
-                aria-selected={source === s}
-                onClick={() => {
-                  setSource(s);
-                  reset();
-                }}
-                className={`rounded-md px-3 py-1 text-sm ${source === s ? "bg-raised font-medium" : "text-muted hover:text-fg"}`}
-              >
-                {t(`source.${s}`)}
-              </button>
-            ))}
-          </div>
+          {sourceTabs}
           <div role="tablist" aria-label={t("browse.kind")} className="flex gap-1">
             {CONTENT_KINDS.map((k) => (
               <button

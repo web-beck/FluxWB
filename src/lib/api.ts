@@ -311,6 +311,36 @@ export interface InstallPlan {
   warnings: string[];
 }
 
+export interface GhAsset {
+  versionId: string;
+  name: string;
+  size: number;
+  /** GitHub gave a digest, so the download is checked against it. */
+  verified: boolean;
+}
+
+export interface GhRelease {
+  tag: string;
+  name: string | null;
+  prerelease: boolean;
+  publishedAt: string;
+  body: string | null;
+  url: string;
+  assets: GhAsset[];
+  /** Version id of the asset FluxWB would install or track. */
+  picked: string | null;
+}
+
+export interface GhProject {
+  repo: string;
+  owner: string;
+  name: string;
+  avatar: string;
+  url: string;
+  pattern: string | null;
+  releases: GhRelease[];
+}
+
 export const api = {
   listContent: (instanceId: number, jobId: string, refresh: boolean) =>
     invoke<ContentList>("list_content", { instanceId, jobId, refresh }),
@@ -357,6 +387,15 @@ export const api = {
     jobId: string,
     picks: { source: SourceKind; projectId: string; versionId: string }[],
   ) => invoke<BatchResult>("install_versions", { instanceId, jobId, picks }),
+  /** `pattern` null uses the one saved for the repo in this instance. */
+  githubReleases: (instanceId: number, url: string, pattern: string | null) =>
+    invoke<GhProject>("github_releases", { instanceId, url, pattern }),
+  /** An empty pattern clears it. */
+  setGithubPattern: (instanceId: number, repo: string, pattern: string) =>
+    invoke<null>("set_github_pattern", { instanceId, repo, pattern }),
+  githubLink: (instanceId: number, fileName: string, url: string, pattern: string) =>
+    invoke<null>("github_link", { instanceId, fileName, url, pattern }),
+  githubUnlink: (sha1: string) => invoke<null>("github_unlink", { sha1 }),
   listInstances: () => invoke<Instance[]>("list_instances"),
   scanInstances: () => invoke<FoundInstance[]>("scan_instances"),
   addInstance: (path: string) => invoke<Instance>("add_instance", { path }),

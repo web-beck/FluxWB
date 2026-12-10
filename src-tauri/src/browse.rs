@@ -17,7 +17,7 @@ use crate::instances::{self, Loader, Meta};
 use crate::jobs::Job;
 use crate::settings;
 use crate::snapshots::{Entry, Recorder};
-use crate::sources::{self, VersionInfo, curseforge, modrinth};
+use crate::sources::{self, VersionInfo, curseforge, github, modrinth};
 use crate::util;
 
 pub fn project_type(kind: Kind) -> &'static str {
@@ -552,7 +552,7 @@ pub async fn install_versions(
     // Look everything up on the source; the UI only says which versions it wants.
     let mut versions = Vec::new();
     let mut briefs = HashMap::new();
-    for source in [Source::Modrinth, Source::CurseForge] {
+    for source in [Source::Modrinth, Source::CurseForge, Source::GitHub] {
         let mine: Vec<&Pick> = picks.iter().filter(|p| p.source == source).collect();
         let ids: Vec<String> = mine.iter().map(|p| p.version_id.clone()).collect();
         let pids: Vec<String> = mine.iter().map(|p| p.project_id.clone()).collect();
@@ -562,7 +562,7 @@ pub async fn install_versions(
 
     let mut failed = Vec::new();
     let mut fetches = Vec::new();
-    let mut targets: Vec<(String, String, String, PathBuf)> = Vec::new();
+    let mut targets: Vec<(String, String, String, PathBuf, Option<github::Link>)> = Vec::new();
     for v in &versions {
         let prepared = || -> AppResult<(Fetch, String, String, PathBuf)> {
             let b = briefs
@@ -581,7 +581,8 @@ pub async fn install_versions(
         match prepared() {
             Ok((fetch, title, rel, dest)) => {
                 fetches.push(fetch);
-                targets.push((title, v.version_number.clone(), rel, dest));
+                let link = (v.source == Source::GitHub).then(|| github::Link::from_version(v));
+                targets.push((title, v.version_number.clone(), rel, dest, link));
             }
             Err(e) => failed.push(Failure { file_name: v.file_name.clone(), error: e.to_string() }),
         }
@@ -595,7 +596,7 @@ pub async fn install_versions(
     let data = app.state::<DataDir>();
     let mut rec = db::with(&app, |c| Recorder::start(c, &data, instance_id, "install"))?;
     let mut done = 0;
-    for ((fetch, result), (title, version, rel, dest)) in fetches.iter().zip(results).zip(targets) {
+    for ((fetch, result), (title, version, rel, dest, link)) in fetches.iter().zip(results).zip(targets) {
         let placed = result.and_then(|_| {
             // Something may have appeared under that name while downloading.
             if dest.exists() {
@@ -608,9 +609,20 @@ pub async fn install_versions(
             failed.push(Failure { file_name: rel, error: e.to_string() });
             continue;
         }
-        let entry =
-            Entry { title, old: None, new: Some(rel), to_version: Some(version), ..Default::default() };
+        let entry = Entry {
+            title,
+            old: None,
+            new: Some(rel.clone()),
+            to_version: Some(version),
+            ..Default::default()
+        };
         db::with(&app, |c| rec.record(c, entry))?;
+        if let Some(link) = link
+            && let Err(e) = github::remember(&app, &dest, &link)
+        {
+            failed
+                .push(Failure { file_name: rel, error: format!("Installed, but not linked to GitHub: {e}") });
+        }
         done += 1;
     }
     let snapshot_id = db::with(&app, |c| rec.finish(c))?;

@@ -250,7 +250,8 @@ function UpdateRow({
             )}
           </div>
           <div className="truncate text-xs text-muted">
-            {u.currentVersion} → <span className="text-fg">{u.versionNumber}</span> ·{" "}
+            {u.currentVersion || t("updates.unknownVersion")} →{" "}
+            <span className="text-fg">{u.versionNumber}</span> ·{" "}
             {new Date(u.datePublished).toLocaleDateString()}
           </div>
         </div>

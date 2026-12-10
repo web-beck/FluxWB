@@ -8,6 +8,7 @@ use std::sync::Arc;
 use serde::Serialize;
 use tokio::sync::Semaphore;
 
+use crate::content::Source;
 use crate::error::{AppError, AppResult};
 use crate::http::{self, Expect};
 use crate::jobs::Job;
@@ -23,19 +24,20 @@ pub struct Fetch {
 
 impl Fetch {
     /// A version's file, downloaded to `<dir>/<file name>.fluxwb-part`. Fails when the
-    /// author blocked third-party downloads or the source gave no checksum to verify.
+    /// author blocked third-party downloads or the source gave no checksum to verify
+    /// (GitHub excepted: it only has digests for assets uploaded since mid-2025).
     pub fn from_version(label: &str, dir: &Path, v: &VersionInfo) -> AppResult<Self> {
         let url = v
             .download_url
             .clone()
             .ok_or_else(|| AppError::Invalid(format!("{label} can only be downloaded from its website")))?;
-        if v.sha1.is_none() && v.sha512.is_none() {
+        if v.source != Source::GitHub && v.sha1.is_none() && v.sha512.is_none() && v.sha256.is_none() {
             return Err(AppError::Invalid(format!("{label} has no checksum to verify the download")));
         }
         Ok(Self {
             label: label.to_string(),
             url,
-            expect: Expect { sha1: v.sha1.clone(), sha512: v.sha512.clone(), sha256: None },
+            expect: Expect { sha1: v.sha1.clone(), sha512: v.sha512.clone(), sha256: v.sha256.clone() },
             tmp: util::child(dir, &format!("{}.fluxwb-part", v.file_name))?,
         })
     }

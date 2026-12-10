@@ -2,6 +2,7 @@
 //! API types stay in its module; the rest of the app works with the neutral shapes here.
 
 pub mod curseforge;
+pub mod github;
 pub mod modrinth;
 
 use std::collections::HashMap;
@@ -30,6 +31,7 @@ pub struct VersionInfo {
     pub download_url: Option<String>,
     pub sha1: Option<String>,
     pub sha512: Option<String>,
+    pub sha256: Option<String>,
     /// Inline for Modrinth; CurseForge changelogs are fetched on demand.
     pub changelog: Option<String>,
     pub deps: Vec<Dep>,
@@ -60,6 +62,7 @@ impl VersionInfo {
             download_url: Some(f.url.clone()),
             sha1: Some(f.hashes.sha1.clone()),
             sha512: Some(f.hashes.sha512.clone()),
+            sha256: None,
             changelog: v.changelog.clone(),
             deps: v
                 .dependencies
@@ -96,6 +99,7 @@ impl VersionInfo {
             download_url: f.download_url.clone(),
             sha1: f.sha1(),
             sha512: None,
+            sha256: None,
             changelog: None,
             deps: f
                 .dependencies
@@ -112,6 +116,44 @@ impl VersionInfo {
                 .collect(),
         }
     }
+
+    pub fn from_github(repo: &str, r: &github::Release, a: &github::Asset) -> Self {
+        Self {
+            source: Source::GitHub,
+            id: format!("{repo}/{}", a.id),
+            project_id: repo.to_string(),
+            version_number: r.tag_name.clone(),
+            version_type: if r.prerelease { "beta" } else { "release" }.into(),
+            date_published: r.published_at.clone().unwrap_or_default(),
+            game_versions: Vec::new(),
+            loaders: Vec::new(),
+            file_name: a.name.clone(),
+            download_url: Some(a.browser_download_url.clone()),
+            sha1: None,
+            sha512: None,
+            sha256: a.sha256(),
+            changelog: r.body.clone(),
+            deps: Vec::new(),
+        }
+    }
+}
+
+/// The version of each release that `pattern` (or the asset heuristics) picks, newest first.
+pub fn github_versions(
+    repo: &str,
+    releases: &[github::Release],
+    mc: Option<&str>,
+    loader: Option<Loader>,
+    pattern: Option<&regex::Regex>,
+) -> Vec<VersionInfo> {
+    let loaders = loaders_for(Kind::Mod, loader);
+    releases
+        .iter()
+        .filter_map(|r| {
+            let a = github::pick_asset(&r.assets, mc, &loaders, pattern)?;
+            Some(VersionInfo::from_github(repo, r, a))
+        })
+        .collect()
 }
 
 fn cf_id(id: &str) -> AppResult<u64> {
@@ -166,7 +208,22 @@ pub async fn versions_by_id(source: Source, ids: &[String]) -> AppResult<Vec<Ver
             let ids = ids.iter().map(|i| cf_id(i)).collect::<AppResult<Vec<_>>>()?;
             curseforge::files_by_id(&ids).await?.iter().map(VersionInfo::from_curseforge).collect()
         }
-        Source::GitHub => Vec::new(),
+        Source::GitHub => {
+            let mut out = Vec::new();
+            let repos: std::collections::HashSet<&str> =
+                ids.iter().filter_map(|id| Some(id.rsplit_once('/')?.0)).collect();
+            for repo in repos {
+                for r in github::releases(repo).await? {
+                    out.extend(
+                        r.assets
+                            .iter()
+                            .map(|a| VersionInfo::from_github(repo, &r, a))
+                            .filter(|v| ids.contains(&v.id)),
+                    );
+                }
+            }
+            out
+        }
     })
 }
 
@@ -217,7 +274,20 @@ pub async fn briefs(source: Source, ids: &[String]) -> AppResult<HashMap<String,
                 })
                 .collect()
         }
-        Source::GitHub => HashMap::new(),
+        // GitHub links are always mods; nothing to look up.
+        Source::GitHub => ids
+            .iter()
+            .map(|repo| {
+                let (owner, name) = repo.split_once('/').unwrap_or(("", repo));
+                let b = Brief {
+                    title: name.to_string(),
+                    icon_url: Some(github::avatar(owner)),
+                    kind: Some(Kind::Mod),
+                    url: format!("https://github.com/{repo}"),
+                };
+                (repo.clone(), b)
+            })
+            .collect(),
     })
 }
 
@@ -262,6 +332,7 @@ mod tests {
             download_url: None,
             sha1: None,
             sha512: None,
+            sha256: None,
             changelog: None,
             deps: vec![],
         }

@@ -109,7 +109,7 @@ async fn download_inner(
     Ok(())
 }
 
-async fn check(res: Response) -> AppResult<Response> {
+pub async fn check(res: Response) -> AppResult<Response> {
     let status = res.status();
     if status.is_success() {
         return Ok(res);

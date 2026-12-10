@@ -7,6 +7,7 @@ mod error;
 mod http;
 mod instances;
 mod jobs;
+mod links;
 mod secrets;
 mod settings;
 mod snapshots;
@@ -83,6 +84,10 @@ pub fn run() {
             browse::get_changelog,
             browse::install_plan,
             browse::install_versions,
+            links::github_releases,
+            links::set_github_pattern,
+            links::github_link,
+            links::github_unlink,
             snapshots::list_snapshots,
             snapshots::rollback_snapshot,
             snapshots::delete_snapshot,

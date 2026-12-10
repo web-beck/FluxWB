@@ -56,6 +56,22 @@ const MIGRATIONS: &[&str] = &[
         label TEXT NOT NULL,
         entries TEXT NOT NULL
     );",
+    // Files linked by the user to GitHub release assets (by file hash), and the asset name
+    // pattern chosen for a repo in an instance.
+    "CREATE TABLE github_links (
+        sha1 TEXT PRIMARY KEY,
+        repo TEXT NOT NULL,
+        version_id TEXT NOT NULL,
+        tag TEXT NOT NULL,
+        prerelease INTEGER NOT NULL,
+        published_at TEXT NOT NULL
+    );
+    CREATE TABLE github_patterns (
+        instance_id INTEGER NOT NULL,
+        repo TEXT NOT NULL,
+        pattern TEXT NOT NULL,
+        PRIMARY KEY (instance_id, repo)
+    );",
 ];
 
 pub fn open(path: &Path) -> AppResult<Connection> {

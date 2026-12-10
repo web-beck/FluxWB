@@ -3,7 +3,7 @@ import { useMutation } from "@tanstack/react-query";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { join } from "@tauri-apps/api/path";
-import { ExternalLink, FolderOpen, RefreshCw, Trash2 } from "lucide-react";
+import { ExternalLink, FolderOpen, Link2, RefreshCw, Trash2, Unlink } from "lucide-react";
 import {
   api,
   CONTENT_DIRS,
@@ -23,6 +23,7 @@ import {
   versionLabel,
 } from "../hooks/useContent";
 import { Button, ErrorText, IconButton, InstanceIcon, Progress, Switch, inputClass } from "../components/ui";
+import { Modal } from "../components/Modal";
 
 export function LibraryView({ instance }: { instance: Instance }) {
   const { query, refresh, jobId, cancel } = useContent(instance.id);
@@ -32,6 +33,7 @@ export function LibraryView({ instance }: { instance: Instance }) {
   const [search, setSearch] = useState("");
   const [sortDesc, setSortDesc] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [linking, setLinking] = useState<ContentItem | null>(null);
 
   const items = useMemo(() => query.data?.items ?? [], [query.data]);
   const shown = useMemo(() => {
@@ -85,11 +87,16 @@ export function LibraryView({ instance }: { instance: Instance }) {
     },
   });
 
+  const unlink = useMutation({
+    mutationFn: (i: ContentItem) => api.githubUnlink(i.sha1),
+    onSuccess: () => void query.refetch(),
+  });
+
   const showInFolder = async (i: ContentItem) =>
     revealItemInDir(await join(instance.path, CONTENT_DIRS[i.kind], i.fileName));
 
   const busy = query.isFetching || refresh.isPending;
-  const error = query.error ?? refresh.error ?? toggle.error ?? trash.error;
+  const error = query.error ?? refresh.error ?? toggle.error ?? trash.error ?? unlink.error;
 
   return (
     <div className="flex h-full flex-col">
@@ -193,6 +200,8 @@ export function LibraryView({ instance }: { instance: Instance }) {
                   onToggle={() => toggle.mutate({ list: [i], enabled: !i.enabled })}
                   onTrash={() => trash.mutate([i])}
                   onShow={() => showInFolder(i)}
+                  onLink={() => setLinking(i)}
+                  onUnlink={() => unlink.mutate(i)}
                 />
               ))}
             </tbody>
@@ -215,7 +224,79 @@ export function LibraryView({ instance }: { instance: Instance }) {
           <Button onClick={() => setSelected(new Set())}>{t("action.selectNone")}</Button>
         </div>
       )}
+      <LinkDialog
+        instance={instance}
+        item={linking}
+        onClose={() => setLinking(null)}
+        onLinked={() => {
+          setLinking(null);
+          void query.refetch();
+        }}
+      />
     </div>
+  );
+}
+
+/** Links an unidentified mod to a GitHub repo so its releases are checked for updates. */
+function LinkDialog({
+  instance,
+  item,
+  onClose,
+  onLinked,
+}: {
+  instance: Instance;
+  item: ContentItem | null;
+  onClose: () => void;
+  onLinked: () => void;
+}) {
+  const [url, setUrl] = useState("");
+  const [pattern, setPattern] = useState("");
+  const link = useMutation({
+    mutationFn: () => api.githubLink(instance.id, item?.fileName ?? "", url.trim(), pattern),
+    onSuccess: onLinked,
+  });
+  return (
+    <Modal
+      open={item !== null}
+      onClose={onClose}
+      title={t("github.link.title", { name: item?.fileName ?? "" })}
+    >
+      <form
+        className="space-y-3"
+        onSubmit={(e) => {
+          e.preventDefault();
+          link.mutate();
+        }}
+      >
+        <p className="text-sm text-muted">{t("github.link.help")}</p>
+        <label className="block text-xs text-muted">
+          {t("github.url")}
+          <input
+            required
+            value={url}
+            onChange={(e) => setUrl(e.target.value)}
+            placeholder="https://github.com/owner/repo"
+            className={`${inputClass} mt-1`}
+          />
+        </label>
+        <label className="block text-xs text-muted">
+          {t("github.pattern")}
+          <input
+            value={pattern}
+            onChange={(e) => setPattern(e.target.value)}
+            placeholder={t("github.pattern.placeholder")}
+            className={`${inputClass} mt-1 font-mono`}
+          />
+        </label>
+        {link.error && <ErrorText>{String(link.error)}</ErrorText>}
+        <div className="flex justify-end gap-2">
+          <Button onClick={onClose}>{t("action.cancel")}</Button>
+          <Button variant="primary" type="submit" disabled={link.isPending}>
+            {t("github.link")}
+          </Button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 
@@ -226,6 +307,8 @@ function Row({
   onToggle,
   onTrash,
   onShow,
+  onLink,
+  onUnlink,
 }: {
   item: ContentItem;
   selected: boolean;
@@ -233,6 +316,8 @@ function Row({
   onToggle: () => void;
   onTrash: () => void;
   onShow: () => void;
+  onLink: () => void;
+  onUnlink: () => void;
 }) {
   const name = displayName(i);
   const url = i.remote?.url;
@@ -284,6 +369,16 @@ function Row({
           {url && (
             <IconButton label={t("library.website")} onClick={() => openUrl(url)}>
               <ExternalLink />
+            </IconButton>
+          )}
+          {i.kind === "mod" && !i.remote && (
+            <IconButton label={t("github.link")} onClick={onLink}>
+              <Link2 />
+            </IconButton>
+          )}
+          {i.remote?.source === "github" && (
+            <IconButton label={t("github.unlink")} onClick={onUnlink}>
+              <Unlink />
             </IconButton>
           )}
           <IconButton label={t("library.showFolder")} onClick={onShow}>

@@ -1,6 +1,5 @@
-//! Checking for and installing newer versions of installed content from Modrinth and
-//! CurseForge. Every
-//! batch is snapshotted first so it can be rolled back from History.
+//! Checking for and installing newer versions of installed content from Modrinth,
+//! CurseForge and linked GitHub repos. Every batch is snapshotted first so it can be rolled back from History.
 
 use std::collections::HashMap;
 use std::fs;
@@ -19,7 +18,7 @@ use crate::instances::{self, Loader};
 use crate::jobs::Job;
 use crate::settings::{self, Channel};
 use crate::snapshots::{Entry, Recorder};
-use crate::sources::{self, VersionInfo, curseforge, modrinth};
+use crate::sources::{self, VersionInfo, curseforge, github, modrinth};
 use crate::util;
 
 /// Per-mod update preferences, keyed by project.
@@ -166,8 +165,9 @@ pub async fn check_updates(app: AppHandle, instance_id: i64, job_id: String) -> 
     let mc = require_mc(&meta)?;
     let mr = from_source(&list.items, Source::Modrinth);
     let cf = from_source(&list.items, Source::CurseForge);
+    let gh = from_source(&list.items, Source::GitHub);
     let cf_key = curseforge::has_key();
-    let total = mr.len() + if cf_key { cf.len() } else { 0 };
+    let total = mr.len() + if cf_key { cf.len() } else { 0 } + gh.len();
     let latest = latest_for(&mr, meta.loader, &mc, &job).await?;
 
     let mut updates = Vec::new();
@@ -193,6 +193,21 @@ pub async fn check_updates(app: AppHandle, instance_id: i64, job_id: String) -> 
                 .await?
             }
         };
+        if let Some(v) = newer(current, &candidates, &allowed) {
+            updates.push(update(item, current, v, &pref));
+        }
+    }
+    // GitHub: the release asset the saved pattern (or the heuristics) picks.
+    for (n, (item, current)) in gh.iter().enumerate() {
+        job.check()?;
+        job.progress(total - gh.len() + n, total, &current.title);
+        let pref = prefs.get(&current.project_id).cloned().unwrap_or_default();
+        let allowed = allowed(&global.allowed_channels, pref.channel);
+        let pattern = db::with(&app, |c| github::pattern(c, instance_id, &current.project_id))?;
+        let re = github::compile(pattern.as_deref())?;
+        let releases = github::releases(&current.project_id).await?;
+        let candidates =
+            sources::github_versions(&current.project_id, &releases, Some(&mc), meta.loader, re.as_ref());
         if let Some(v) = newer(current, &candidates, &allowed) {
             updates.push(update(item, current, v, &pref));
         }
@@ -227,6 +242,7 @@ pub struct UpdateRequest {
 struct Plan {
     req: UpdateRequest,
     to_version: String,
+    link: Option<github::Link>,
     fetch: Fetch,
     old: PathBuf,
     new: PathBuf,
@@ -238,7 +254,7 @@ fn plan(
     versions: &HashMap<(Source, String), VersionInfo>,
     req: UpdateRequest,
 ) -> Result<Plan, Failure> {
-    let checks = || -> AppResult<(String, Fetch, PathBuf, PathBuf, String)> {
+    let checks = || -> AppResult<(String, Option<github::Link>, Fetch, PathBuf, PathBuf, String)> {
         let dir = root.join(req.kind.dir());
         let old = util::child(&dir, &req.file_name)?;
         if !old.is_file() {
@@ -254,11 +270,12 @@ fn plan(
         if new != old && new.exists() {
             return Err(AppError::Invalid(format!("{new_name} is already installed")));
         }
-        Ok((v.version_number.clone(), Fetch::from_version(&req.title, &dir, v)?, old, new, new_name))
+        let link = (v.source == Source::GitHub).then(|| github::Link::from_version(v));
+        Ok((v.version_number.clone(), link, Fetch::from_version(&req.title, &dir, v)?, old, new, new_name))
     };
     match checks() {
-        Ok((to_version, fetch, old, new, new_name)) => {
-            Ok(Plan { req, to_version, fetch, old, new, new_name })
+        Ok((to_version, link, fetch, old, new, new_name)) => {
+            Ok(Plan { req, to_version, link, fetch, old, new, new_name })
         }
         Err(e) => Err(Failure { file_name: req.file_name, error: e.to_string() }),
     }
@@ -277,7 +294,7 @@ pub async fn apply_updates(
     })?;
     util::ensure_minecraft_closed(&root)?;
     let mut versions = HashMap::new();
-    for source in [Source::Modrinth, Source::CurseForge] {
+    for source in [Source::Modrinth, Source::CurseForge, Source::GitHub] {
         let ids: Vec<String> =
             updates.iter().filter(|u| u.source == source).map(|u| u.version_id.clone()).collect();
         let found = sources::versions_by_id(source, &ids).await?;
@@ -295,7 +312,7 @@ pub async fn apply_updates(
 
     // Download everything first; nothing in the instance changes until a file is verified.
     let (fetches, plans): (Vec<Fetch>, Vec<_>) =
-        plans.into_iter().map(|p| (p.fetch, (p.req, p.to_version, p.old, p.new, p.new_name))).unzip();
+        plans.into_iter().map(|p| (p.fetch, (p.req, p.to_version, p.link, p.old, p.new, p.new_name))).unzip();
     let results = downloads::fetch_all(&job, concurrency, &fetches).await?;
     // Minecraft may have started while downloading.
     if let Err(e) = util::ensure_minecraft_closed(&root) {
@@ -306,7 +323,9 @@ pub async fn apply_updates(
     let data = app.state::<DataDir>();
     let mut rec = db::with(&app, |c| Recorder::start(c, &data, instance_id, "update"))?;
     let mut done = 0;
-    for ((fetch, result), (req, to_version, old, new, new_name)) in fetches.iter().zip(results).zip(plans) {
+    for ((fetch, result), (req, to_version, link, old, new, new_name)) in
+        fetches.iter().zip(results).zip(plans)
+    {
         if let Err(e) = result {
             failed.push(Failure { file_name: req.file_name, error: e.to_string() });
             continue;
@@ -329,6 +348,14 @@ pub async fn apply_updates(
             rolled_back: false,
         };
         db::with(&app, |c| rec.record(c, entry))?;
+        if let Some(link) = link
+            && let Err(e) = github::remember(&app, &new, &link)
+        {
+            failed.push(Failure {
+                file_name: new_name.clone(),
+                error: format!("Updated, but couldn't keep the GitHub link: {e}"),
+            });
+        }
         // Only now that the new file is in place does the old one go (it's in the snapshot).
         if new != old
             && let Err(e) = fs::remove_file(&old)
