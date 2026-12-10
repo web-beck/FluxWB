@@ -133,7 +133,7 @@ pub async fn refresh(ep: &Endpoints, client_id: &str, refresh_token: &str) -> Ap
 fn oauth_failure(body: &str) -> AppError {
     match serde_json::from_str::<OAuthError>(body) {
         Ok(e) if e.error == "unauthorized_client" || e.error == "invalid_client" => AppError::Invalid(
-            "Microsoft rejected the app's client ID. Check it in Settings → Minecraft accounts (see AUTH_SETUP.md)."
+            "Microsoft sign-in isn't set up correctly for FluxWB yet (the Azure app needs public client flows and Mojang's approval; see AUTH_SETUP.md)."
                 .into(),
         ),
         Ok(e) => AppError::Api(format!(
