@@ -120,6 +120,9 @@ fn bases(app: &AppHandle) -> AppResult<detect::Bases> {
 
 /// Small images only, inlined so the webview never needs file access.
 fn icon_url(path: &Path) -> Option<String> {
+    if !detect::is_local_path(path) {
+        return None;
+    }
     let mime = match path.extension()?.to_str()?.to_ascii_lowercase().as_str() {
         "png" => "image/png",
         "jpg" | "jpeg" => "image/jpeg",

@@ -319,14 +319,37 @@ fn prism(inst: &Path) -> Meta {
             meta.loader = Some(Loader::Vanilla);
         }
     }
-    meta.icon = ini_value(&cfg, "iconKey").and_then(|key| {
-        let icons = inst.parent()?.parent()?.join("icons");
-        ["png", "jpg", "gif", "webp"]
-            .iter()
-            .map(|ext| icons.join(format!("{key}.{ext}")))
-            .find(|p| p.is_file())
-    });
+    meta.icon = ini_value(&cfg, "iconKey")
+        .filter(|k| is_plain_file_name(k))
+        .and_then(|key| {
+            let icons = inst.parent()?.parent()?.join("icons");
+            ["png", "jpg", "gif", "webp"]
+                .iter()
+                .map(|ext| icons.join(format!("{key}.{ext}")))
+                .find(|p| p.is_file())
+        });
     meta
+}
+
+/// Icon names come from other apps' files, which a downloaded modpack can control:
+/// allow only a bare name, never `..`, separators, drive prefixes or network paths.
+fn is_plain_file_name(s: &str) -> bool {
+    !s.contains(['/', '\\', ':']) && Path::new(s).file_name().is_some_and(|n| n == s)
+}
+
+/// A path on a local disk. Touching a `\\server\share` path makes Windows try to sign in
+/// to that server, which can leak the user's credentials hash.
+pub fn is_local_path(p: &Path) -> bool {
+    #[cfg(windows)]
+    {
+        use std::path::{Component, Prefix};
+        matches!(p.components().next(), Some(Component::Prefix(pre))
+            if matches!(pre.kind(), Prefix::Disk(_) | Prefix::VerbatimDisk(_)))
+    }
+    #[cfg(not(windows))]
+    {
+        p.is_absolute()
+    }
 }
 
 fn ini_value(text: &str, key: &str) -> Option<String> {
@@ -401,7 +424,7 @@ fn gdl_carbon(inst: &Path) -> Option<Meta> {
         // Only a bare file name next to instance.json; never follow paths out of the folder.
         icon: v["icon"]
             .as_str()
-            .filter(|f| Path::new(f).file_name().is_some_and(|n| n == *f))
+            .filter(|f| is_plain_file_name(f))
             .map(|f| inst.join(f))
             .filter(|p| p.is_file()),
     })
@@ -639,6 +662,41 @@ mod tests {
         fs::create_dir_all(root.join("empty")).unwrap();
         assert!(resolve_game_dir(&root.join("empty")).is_err());
         assert!(resolve_game_dir(&root.join("nope")).is_err());
+    }
+
+    #[test]
+    fn icon_names_and_paths_are_contained() {
+        assert!(is_plain_file_name("cool") && is_plain_file_name("icon.png"));
+        for bad in [
+            "",
+            ".",
+            "..",
+            "../x",
+            "a/b",
+            r"a\b",
+            r"\\srv\share\x",
+            "C:x",
+            "C:/x",
+            "/etc/x",
+        ] {
+            assert!(!is_plain_file_name(bad), "{bad}");
+        }
+        #[cfg(windows)]
+        {
+            assert!(is_local_path(Path::new(r"C:\Users\x\icon.png")));
+            assert!(!is_local_path(Path::new(r"\\evil\share\icon.png")));
+            assert!(!is_local_path(Path::new(r"\\?\UNC\evil\share\icon.png")));
+            assert!(!is_local_path(Path::new("relative.png")));
+        }
+    }
+
+    #[test]
+    fn prism_icon_key_cannot_escape_icons_folder() {
+        let root = temp("prism-escape");
+        let inst = root.join("PrismLauncher/instances/Evil");
+        write(inst.join("instance.cfg"), "iconKey=../../secret\n");
+        write(root.join("secret.png"), "png");
+        assert_eq!(prism(&inst).icon, None);
     }
 
     /// Manual check against the launchers on this machine:
