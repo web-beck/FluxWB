@@ -33,18 +33,16 @@ jobs:
         with:
           components: clippy
       - uses: swatinem/rust-cache@v2
-        with:
-          workspaces: src-tauri
 
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint && pnpm typecheck && pnpm test
-      - run: cargo clippy --all-targets -- -D warnings && cargo test
-        working-directory: src-tauri
+      - run: cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         with:
+          projectPath: apps/desktop
           tagName: ${{ github.ref_name }}
           releaseName: FluxWB ${{ github.ref_name }}
           releaseDraft: true

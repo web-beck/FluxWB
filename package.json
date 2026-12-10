@@ -1,46 +1,11 @@
 {
-  "name": "fluxwb",
+  "name": "fluxwb-workspace",
   "private": true,
-  "version": "0.1.0",
-  "type": "module",
   "scripts": {
-    "dev": "vite",
-    "build": "tsc && vite build",
-    "preview": "vite preview",
-    "tauri": "tauri",
-    "lint": "eslint . && prettier --check .",
-    "format": "prettier --write .",
-    "typecheck": "tsc --noEmit",
-    "test": "node --test src/**/*.test.ts"
-  },
-  "dependencies": {
-    "@tanstack/react-query": "^5.108.7",
-    "@tauri-apps/api": "^2",
-    "@tauri-apps/plugin-dialog": "^2.9.0",
-    "@tauri-apps/plugin-notification": "^2",
-    "@tauri-apps/plugin-opener": "^2",
-    "dompurify": "^3.5.1",
-    "lucide-react": "^1.89.0",
-    "marked": "^18.4.1",
-    "react": "^19.1.0",
-    "react-dom": "^19.1.0",
-    "zustand": "^5.1.0"
-  },
-  "devDependencies": {
-    "@eslint/js": "^10.0.1",
-    "@tailwindcss/vite": "^4.3.5",
-    "@tauri-apps/cli": "^2",
-    "@types/node": "^26.6.12",
-    "@types/react": "^19.1.8",
-    "@types/react-dom": "^19.1.6",
-    "@vitejs/plugin-react": "^6.0.2",
-    "eslint": "^10.16.0",
-    "eslint-plugin-react-hooks": "^7.1.1",
-    "globals": "^17.15.0",
-    "prettier": "^3.10.2",
-    "tailwindcss": "^4.3.5",
-    "typescript": "~6.0.3",
-    "typescript-eslint": "^8.75.0",
-    "vite": "^8.0.16"
+    "dev": "pnpm -C apps/desktop tauri dev",
+    "build": "pnpm -C apps/desktop tauri build",
+    "lint": "pnpm -C apps/desktop lint",
+    "typecheck": "pnpm -C apps/desktop typecheck",
+    "test": "pnpm -C apps/desktop test"
   }
 }

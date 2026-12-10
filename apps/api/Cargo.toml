@@ -1,0 +1,11 @@
+[package]
+name = "fluxwb-api"
+version = "0.1.0"
+edition = "2024"
+description = "FluxWB Cloud API"
+publish = false
+
+[dependencies]
+shared = { path = "../../crates/shared" }
+axum = "0.8"
+tokio = { version = "1", features = ["rt-multi-thread", "macros", "net", "signal"] }

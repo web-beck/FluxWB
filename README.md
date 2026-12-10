@@ -55,18 +55,24 @@ Prerequisites:
 
 ```sh
 pnpm install
-pnpm tauri dev      # run the app with hot reload
-pnpm tauri build    # build installers into src-tauri/target/release/bundle
+pnpm dev      # run the desktop app with hot reload
+pnpm build    # build installers into target/release/bundle
 ```
 
 Checks:
 
 ```sh
 pnpm lint && pnpm typecheck && pnpm test
-cd src-tauri && cargo test && cargo clippy --all-targets -- -D warnings
+cargo test --workspace && cargo clippy --workspace --all-targets -- -D warnings
 ```
 
 If something goes wrong, **Logs → Copy debug info** copies the app version, platform, settings (never your keys) and recent activity for a bug report.
+
+## Repository layout
+
+- `apps/desktop`: the Tauri app (React frontend in `src`, Rust backend in `src-tauri`)
+- `apps/api`: the FluxWB Cloud API (Axum), deployed on Railway
+- `crates/shared`: request and response types shared by the app and the API
 
 ## Releases
 

@@ -1,5 +1,5 @@
 dist
-src-tauri/target
-src-tauri/gen
+target
+**/src-tauri/gen
 pnpm-lock.yaml
 instructions/
