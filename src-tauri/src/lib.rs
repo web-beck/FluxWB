@@ -9,6 +9,7 @@ mod instances;
 mod jobs;
 mod links;
 mod logs;
+mod presets;
 mod problems;
 mod recommend;
 mod secrets;
@@ -40,6 +41,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_opener::init())
         .plugin(tauri_plugin_dialog::init())
+        .plugin(tauri_plugin_notification::init())
         .plugin(
             tauri::plugin::Builder::<tauri::Wry>::new("nav-guard")
                 .on_navigation(|_, url| is_app_url(url))
@@ -76,6 +78,9 @@ pub fn run() {
             content::list_content,
             content::set_content_enabled,
             content::trash_content,
+            content::content_stamp,
+            content::clear_cache,
+            transfer::add_files,
             updates::check_updates,
             updates::apply_updates,
             updates::set_content_pref,
@@ -91,6 +96,9 @@ pub fn run() {
             browse::install_versions,
             recommend::recommendations,
             problems::list_problems,
+            presets::list_presets,
+            presets::save_preset,
+            presets::delete_preset,
             links::github_releases,
             links::set_github_pattern,
             links::github_link,

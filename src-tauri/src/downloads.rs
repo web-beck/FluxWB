@@ -37,7 +37,12 @@ impl Fetch {
         Ok(Self {
             label: label.to_string(),
             url,
-            expect: Expect { sha1: v.sha1.clone(), sha512: v.sha512.clone(), sha256: v.sha256.clone() },
+            expect: Expect {
+                sha1: v.sha1.clone(),
+                sha512: v.sha512.clone(),
+                sha256: v.sha256.clone(),
+                size: None,
+            },
             tmp: util::child(dir, &format!("{}.fluxwb-part", v.file_name))?,
         })
     }

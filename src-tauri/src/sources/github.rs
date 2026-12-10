@@ -106,6 +106,10 @@ type Cached = (Instant, Vec<Release>);
 // Unauthenticated GitHub allows 60 requests an hour, so don't ask twice in a row.
 static CACHE: LazyLock<Mutex<HashMap<String, Cached>>> = LazyLock::new(Default::default);
 
+pub fn clear_cache() {
+    CACHE.lock().unwrap().clear();
+}
+
 /// Published (non-draft) releases of `owner/repo`, newest first.
 pub async fn releases(repo: &str) -> AppResult<Vec<Release>> {
     if let Some((at, list)) = CACHE.lock().unwrap().get(repo)

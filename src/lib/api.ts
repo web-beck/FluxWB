@@ -12,6 +12,7 @@ export interface Settings {
   autoCheckHours: number;
   /** Which copy to show when a project is on both Modrinth and CurseForge. */
   preferSource: "modrinth" | "curseforge";
+  notifyUpdates: boolean;
 }
 
 export interface SecretStatus {
@@ -360,6 +361,18 @@ export interface SyncProfile {
   spec: SyncSpec;
 }
 
+export interface PresetItem {
+  source: SourceKind;
+  projectId: string;
+  title: string;
+}
+
+export interface Preset {
+  id: number;
+  name: string;
+  items: PresetItem[];
+}
+
 export type ExportFormat = "mrpack" | "json" | "text" | "csv";
 
 export interface ImportResult extends BatchResult {
@@ -490,6 +503,14 @@ export const api = {
   /** Into an existing instance (`into`) or a new empty folder (`newDir`). */
   importMrpack: (jobId: string, file: string, into: number | null, newDir: string | null) =>
     invoke<ImportResult>("import_mrpack", { jobId, file, into, newDir }),
+  /** Copies dropped files into the instance (never replacing); recorded in a snapshot. */
+  addFiles: (instanceId: number, paths: string[]) => invoke<BatchResult>("add_files", { instanceId, paths }),
+  /** Changes whenever content files change, for noticing outside edits. */
+  contentStamp: (instanceId: number) => invoke<string>("content_stamp", { instanceId }),
+  clearCache: () => invoke<null>("clear_cache"),
+  listPresets: () => invoke<Preset[]>("list_presets"),
+  savePreset: (name: string, items: PresetItem[]) => invoke<null>("save_preset", { name, items }),
+  deletePreset: (id: number) => invoke<null>("delete_preset", { id }),
   listProblems: (instanceId: number, jobId: string) =>
     invoke<Problem[]>("list_problems", { instanceId, jobId }),
   getLogs: () => invoke<LogLine[]>("get_logs"),

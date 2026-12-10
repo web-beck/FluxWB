@@ -76,6 +76,15 @@ export function SettingsView() {
             className="size-4 accent-accent"
           />
         </Row>
+        <Row label={t("settings.notify")} hint={t("settings.notify.hint")}>
+          <input
+            type="checkbox"
+            aria-label={t("settings.notify")}
+            checked={settings.notifyUpdates}
+            onChange={(e) => update({ notifyUpdates: e.target.checked })}
+            className="size-4 accent-accent"
+          />
+        </Row>
         <Row label={t("settings.schedule")}>
           <select
             aria-label={t("settings.schedule")}
@@ -120,6 +129,12 @@ export function SettingsView() {
             }}
             className="w-20 rounded-md border border-line bg-bg px-2 py-1 text-sm"
           />
+        </Row>
+      </Section>
+
+      <Section title="settings.cache">
+        <Row label={t("settings.cache.clear")} hint={t("settings.cache.hint")}>
+          <ClearCache />
         </Row>
       </Section>
 
@@ -291,6 +306,24 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
         {hint && <div className="mt-0.5 text-xs text-muted">{hint}</div>}
       </div>
       {children}
+    </div>
+  );
+}
+
+function ClearCache() {
+  const clear = useMutation({ mutationFn: api.clearCache });
+  return (
+    <div className="flex items-center gap-2">
+      <button
+        type="button"
+        onClick={() => clear.mutate()}
+        disabled={clear.isPending}
+        className="rounded-md border border-line px-3 py-1 text-sm hover:bg-raised"
+      >
+        {t("settings.cache.clear")}
+      </button>
+      {clear.isSuccess && <span className="text-xs text-muted">{t("settings.cache.done")}</span>}
+      {clear.error && <ErrorText>{String(clear.error)}</ErrorText>}
     </div>
   );
 }

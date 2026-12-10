@@ -105,15 +105,19 @@ export function ExportDialog({
 export function ImportDialog({
   instance,
   open: isOpen,
+  initialFile = null,
   onClose,
 }: {
   instance: Instance;
   open: boolean;
+  /** A pack dropped on the window. */
+  initialFile?: string | null;
   onClose: () => void;
 }) {
   const qc = useQueryClient();
   const { selectInstance } = useUi();
-  const [file, setFile] = useState<string | null>(null);
+  const [picked, setFile] = useState<string | null>(null);
+  const file = picked ?? initialFile;
   const [result, setResult] = useState<ImportResult | null>(null);
   const { jobId, progress, run } = useJob();
 

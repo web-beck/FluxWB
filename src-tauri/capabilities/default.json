@@ -9,6 +9,7 @@
     "dialog:allow-open",
     "dialog:allow-ask",
     "dialog:allow-save",
+    "notification:default",
     "opener:allow-reveal-item-in-dir"
   ]
 }

@@ -1,16 +1,29 @@
-import { useMemo, useState } from "react";
-import { useMutation } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
+import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { ask } from "@tauri-apps/plugin-dialog";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { join } from "@tauri-apps/api/path";
-import { Download, ExternalLink, FolderOpen, Link2, RefreshCw, Trash2, Unlink, Upload } from "lucide-react";
+import {
+  Download,
+  ExternalLink,
+  FolderOpen,
+  Layers,
+  Link2,
+  RefreshCw,
+  Trash2,
+  Unlink,
+  Upload,
+} from "lucide-react";
 import {
   api,
   CONTENT_DIRS,
   CONTENT_KINDS,
   type ContentItem,
   type ContentKind,
+  type InstallRoot,
   type Instance,
+  type Update,
 } from "../lib/api";
 import { t } from "../lib/i18n";
 import {
@@ -26,6 +39,9 @@ import { Button, ErrorText, IconButton, InstanceIcon, Progress, Switch, inputCla
 import { Modal } from "../components/Modal";
 import { ProblemsBanner } from "../components/ProblemsBanner";
 import { ExportDialog, ImportDialog } from "../components/TransferDialogs";
+import { PresetsDialog, SavePresetDialog } from "../components/PresetDialogs";
+import { InstallDialog } from "../components/InstallDialog";
+import { updatesQuery, useUpdates } from "../hooks/useUpdates";
 
 export function LibraryView({ instance }: { instance: Instance }) {
   const { query, refresh, jobId, cancel } = useContent(instance.id);
@@ -37,6 +53,89 @@ export function LibraryView({ instance }: { instance: Instance }) {
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [linking, setLinking] = useState<ContentItem | null>(null);
   const [transfer, setTransfer] = useState<"export" | "import" | null>(null);
+  const [importFile, setImportFile] = useState<string | null>(null);
+  const [presets, setPresets] = useState(false);
+  const [savingPreset, setSavingPreset] = useState<ContentItem[] | null>(null);
+  const [installing, setInstalling] = useState<InstallRoot[] | null>(null);
+  const [dropping, setDropping] = useState(false);
+  const qc = useQueryClient();
+  const updates = useUpdates(instance.id).query.data?.updates;
+  const updateFor = useMemo(() => new Map((updates ?? []).map((u) => [u.fileName, u])), [updates]);
+
+  // Notice files changed outside FluxWB: a cheap fingerprint of the folders, polled.
+  const stamp = useQuery({
+    queryKey: ["stamp", instance.id],
+    queryFn: () => api.contentStamp(instance.id),
+    refetchInterval: 3000,
+  });
+  const lastStamp = useRef<string | null>(null);
+  const { refetch } = query;
+  useEffect(() => {
+    if (!stamp.data) return;
+    if (lastStamp.current && lastStamp.current !== stamp.data) void refetch();
+    lastStamp.current = stamp.data;
+  }, [stamp.data, refetch]);
+
+  const addDropped = useMutation({
+    mutationFn: (paths: string[]) => api.addFiles(instance.id, paths),
+    onSuccess: () => {
+      void refetch();
+      void qc.invalidateQueries({ queryKey: ["snapshots", instance.id] });
+    },
+  });
+  // Files dropped on the window: packs open the import dialog, the rest are added.
+  const onDrop = useRef<(paths: string[]) => void>(() => undefined);
+  useEffect(() => {
+    onDrop.current = (paths) => {
+      const pack = paths.find((x) => x.toLowerCase().endsWith(".mrpack"));
+      if (pack) {
+        setImportFile(pack);
+        setTransfer("import");
+      }
+      const rest = paths.filter((x) => !x.toLowerCase().endsWith(".mrpack"));
+      if (rest.length > 0) addDropped.mutate(rest);
+    };
+  });
+  useEffect(() => {
+    let off: (() => void) | undefined;
+    void getCurrentWebview()
+      .onDragDropEvent((e) => {
+        const d = e.payload;
+        if (d.type === "enter" || d.type === "over") setDropping(true);
+        else if (d.type === "leave") setDropping(false);
+        else {
+          setDropping(false);
+          onDrop.current(d.paths);
+        }
+      })
+      .then((f) => {
+        off = f;
+      });
+    return () => off?.();
+  }, []);
+
+  const updateOne = useMutation({
+    mutationFn: (u: Update) =>
+      api.applyUpdates(instance.id, crypto.randomUUID(), [
+        {
+          source: u.source,
+          kind: u.kind,
+          fileName: u.fileName,
+          versionId: u.versionId,
+          title: u.title,
+          currentVersion: u.currentVersion,
+        },
+      ]),
+    onSuccess: (res, u) => {
+      if (res.failed.length === 0) {
+        qc.setQueryData(updatesQuery(instance.id).queryKey, (old) =>
+          old ? { ...old, updates: old.updates.filter((x) => x.fileName !== u.fileName) } : old,
+        );
+      }
+      void refetch();
+      void qc.invalidateQueries({ queryKey: ["snapshots", instance.id] });
+    },
+  });
 
   const items = useMemo(() => query.data?.items ?? [], [query.data]);
   const shown = useMemo(() => {
@@ -99,10 +198,23 @@ export function LibraryView({ instance }: { instance: Instance }) {
     revealItemInDir(await join(instance.path, CONTENT_DIRS[i.kind], i.fileName));
 
   const busy = query.isFetching || refresh.isPending;
-  const error = query.error ?? refresh.error ?? toggle.error ?? trash.error ?? unlink.error;
+  const error =
+    query.error ??
+    refresh.error ??
+    toggle.error ??
+    trash.error ??
+    unlink.error ??
+    addDropped.error ??
+    updateOne.error ??
+    (updateOne.data?.failed[0] && `${updateOne.data.failed[0].fileName}: ${updateOne.data.failed[0].error}`);
 
   return (
-    <div className="flex h-full flex-col">
+    <div className="relative flex h-full flex-col">
+      {dropping && (
+        <div className="pointer-events-none absolute inset-2 z-30 grid place-items-center rounded-xl border-2 border-dashed border-accent bg-bg/85 text-sm">
+          {t("library.drop", { name: instance.name })}
+        </div>
+      )}
       <div className="flex flex-wrap items-center gap-3 border-b border-line px-6 py-3">
         <div role="tablist" className="flex gap-1">
           {CONTENT_KINDS.map((k) => (
@@ -127,6 +239,10 @@ export function LibraryView({ instance }: { instance: Instance }) {
           aria-label={t("library.search")}
           className={`${inputClass} ml-auto max-w-64`}
         />
+        <Button onClick={() => setPresets(true)}>
+          <Layers className="mr-1.5 inline size-3.5" aria-hidden />
+          {t("presets.button")}
+        </Button>
         <Button onClick={() => setTransfer("import")}>
           <Download className="mr-1.5 inline size-3.5" aria-hidden />
           {t("import.button")}
@@ -213,6 +329,9 @@ export function LibraryView({ instance }: { instance: Instance }) {
                   onTrash={() => trash.mutate([i])}
                   onShow={() => showInFolder(i)}
                   onLink={() => setLinking(i)}
+                  update={updateFor.get(i.fileName)}
+                  updating={updateOne.isPending && updateOne.variables.fileName === i.fileName}
+                  onUpdate={(u) => updateOne.mutate(u)}
                   onUnlink={() => unlink.mutate(i)}
                 />
               ))}
@@ -230,6 +349,7 @@ export function LibraryView({ instance }: { instance: Instance }) {
           <Button onClick={() => toggle.mutate({ list: chosen, enabled: false })}>
             {t("library.disable")}
           </Button>
+          <Button onClick={() => setSavingPreset(chosen)}>{t("presets.save")}</Button>
           <Button variant="danger" onClick={() => trash.mutate(chosen)}>
             {t("library.trash")}
           </Button>
@@ -237,7 +357,25 @@ export function LibraryView({ instance }: { instance: Instance }) {
         </div>
       )}
       <ExportDialog instance={instance} open={transfer === "export"} onClose={() => setTransfer(null)} />
-      <ImportDialog instance={instance} open={transfer === "import"} onClose={() => setTransfer(null)} />
+      <ImportDialog
+        instance={instance}
+        open={transfer === "import"}
+        initialFile={importFile}
+        onClose={() => {
+          setTransfer(null);
+          setImportFile(null);
+        }}
+      />
+      <PresetsDialog
+        open={presets}
+        onClose={() => setPresets(false)}
+        onInstall={(roots) => {
+          setPresets(false);
+          setInstalling(roots);
+        }}
+      />
+      <SavePresetDialog items={savingPreset} onClose={() => setSavingPreset(null)} />
+      <InstallDialog instance={instance} roots={installing} onClose={() => setInstalling(null)} />
       <LinkDialog
         instance={instance}
         item={linking}
@@ -323,6 +461,9 @@ function Row({
   onShow,
   onLink,
   onUnlink,
+  update,
+  updating,
+  onUpdate,
 }: {
   item: ContentItem;
   selected: boolean;
@@ -332,6 +473,9 @@ function Row({
   onShow: () => void;
   onLink: () => void;
   onUnlink: () => void;
+  update: Update | undefined;
+  updating: boolean;
+  onUpdate: (u: Update) => void;
 }) {
   const name = displayName(i);
   const url = i.remote?.url;
@@ -365,6 +509,16 @@ function Row({
       </td>
       <td className="max-w-56 border-b border-line py-2 pr-3">
         <div className="truncate">{versionLabel(i)}</div>
+        {update && !update.pinned && !update.blocked && (
+          <button
+            type="button"
+            disabled={updating}
+            onClick={() => onUpdate(update)}
+            className="text-xs text-accent hover:underline disabled:opacity-50"
+          >
+            {t("library.updateTo", { version: update.versionNumber })}
+          </button>
+        )}
         <div className="truncate text-xs text-muted" title={i.fileName}>
           {i.fileName}
         </div>

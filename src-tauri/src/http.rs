@@ -64,6 +64,8 @@ pub struct Expect {
     pub sha1: Option<String>,
     pub sha256: Option<String>,
     pub sha512: Option<String>,
+    /// Exact size in bytes; the download stops as soon as it goes past it.
+    pub size: Option<u64>,
 }
 
 /// Downloads `url` (HTTPS only) to `dest`, verifying hashes as it goes. On any failure,
@@ -93,9 +95,14 @@ async fn download_inner(
     let mut res = send(CLIENT.get(url)).await?;
     let mut file = std::fs::File::create(dest)?;
     let (mut s1, mut s256, mut s512) = (Sha1::new(), Sha256::new(), Sha512::new());
+    let mut written: u64 = 0;
     while let Some(chunk) = res.chunk().await? {
         if cancelled() {
             return Err(AppError::Cancelled);
+        }
+        written += chunk.len() as u64;
+        if expect.size.is_some_and(|max| written > max) {
+            return Err(AppError::Invalid(format!("Download of {url} is larger than expected")));
         }
         file.write_all(&chunk)?;
         s1.update(&chunk);
@@ -103,6 +110,9 @@ async fn download_inner(
         s512.update(&chunk);
     }
     file.sync_all()?;
+    if expect.size.is_some_and(|n| n != written) {
+        return Err(AppError::Invalid(format!("Download of {url} was cut short")));
+    }
     let checks = [
         (&expect.sha1, hex(&s1.finalize())),
         (&expect.sha256, hex(&s256.finalize())),

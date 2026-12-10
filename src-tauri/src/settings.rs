@@ -46,6 +46,8 @@ pub struct Settings {
     pub auto_check_hours: u32,
     /// Which card to keep when a project is on both Modrinth and CurseForge.
     pub prefer_source: Source,
+    /// A system notification when a scheduled or launch check finds updates.
+    pub notify_updates: bool,
 }
 
 impl Default for Settings {
@@ -57,6 +59,7 @@ impl Default for Settings {
             auto_check_on_launch: false,
             auto_check_hours: 0,
             prefer_source: Source::Modrinth,
+            notify_updates: false,
         }
     }
 }

@@ -454,6 +454,27 @@ pub fn set_content_enabled(
     Ok(())
 }
 
+/// Forgets cached hashes and source lookups (not links, preferences or snapshots), so the
+/// next scan re-reads every file and asks the sources again.
+#[tauri::command]
+pub fn clear_cache(db: State<Db>) -> AppResult<()> {
+    db.0.lock().unwrap().execute_batch("DELETE FROM file_cache; DELETE FROM remote_cache;")?;
+    github::clear_cache();
+    crate::logs::info("cache cleared");
+    Ok(())
+}
+
+/// Changes whenever a content file is added, removed, renamed or rewritten, so the UI
+/// can notice changes made outside FluxWB by polling this cheaply.
+#[tauri::command]
+pub fn content_stamp(db: State<Db>, instance_id: i64) -> AppResult<String> {
+    let root = instances::path_of(&db.0.lock().unwrap(), instance_id)?;
+    let mut files: Vec<String> =
+        list_files(&root).into_iter().map(|f| format!("{}|{}|{}", f.file_name, f.size, f.mtime)).collect();
+    files.sort();
+    Ok(hash::hash(files.join("\n").as_bytes()).sha1)
+}
+
 /// Moves files to the OS trash (recoverable), never deletes outright.
 #[tauri::command]
 pub fn trash_content(db: State<Db>, instance_id: i64, kind: Kind, file_names: Vec<String>) -> AppResult<()> {

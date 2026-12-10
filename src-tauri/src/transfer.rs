@@ -29,6 +29,10 @@ const ALLOWED_HOSTS: [&str; 4] =
 const INDEX_LIMIT: u64 = 8 * 1024 * 1024;
 /// Most a pack's overrides may unpack to, so a hostile zip can't fill the disk.
 const OVERRIDES_LIMIT: u64 = 4 * 1024 * 1024 * 1024;
+/// The same for the files a pack downloads, by their declared sizes (which downloads
+/// are held to), and a cap on how many it may list.
+const DOWNLOADS_LIMIT: u64 = 8 * 1024 * 1024 * 1024;
+const MAX_FILES: usize = 5000;
 
 #[derive(Debug, Serialize, Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -352,6 +356,10 @@ pub async fn import_mrpack(
     let job = Job::start(&app, job_id);
     let mut zip = ZipArchive::new(Cursor::new(fs::read(&file)?)).map_err(zip_err)?;
     let index = read_index(&mut zip)?;
+    let declared: u64 = index.files.iter().map(|f| f.file_size).fold(0, u64::saturating_add);
+    if index.files.len() > MAX_FILES || declared > DOWNLOADS_LIMIT {
+        return Err(AppError::Invalid("This modpack is too large to import".into()));
+    }
 
     let (instance_id, root) = match (into, new_dir) {
         (Some(id), None) => (id, db::with(&app, |c| instances::path_of(c, id))?),
@@ -411,7 +419,7 @@ pub async fn import_mrpack(
             Ok(Fetch {
                 label: f.path.clone(),
                 url: url.clone(),
-                expect: Expect { sha1, sha512, sha256: None },
+                expect: Expect { sha1, sha512, sha256: None, size: Some(f.file_size) },
                 tmp,
             })
         };
@@ -476,9 +484,79 @@ pub async fn import_mrpack(
     Ok(ImportResult { instance_id, batch: BatchResult { snapshot_id, done, failed } })
 }
 
+/// Which folder a dropped file belongs in: `.jar` mods, a `.zip` with a `shaders/`
+/// folder shader packs, any other `.zip` resource packs.
+fn kind_for(name: &str, bytes: &[u8]) -> Option<Kind> {
+    let lower = name.to_ascii_lowercase();
+    if lower.ends_with(".jar") {
+        return Some(Kind::Mod);
+    }
+    if !lower.ends_with(".zip") {
+        return None;
+    }
+    let zip = ZipArchive::new(Cursor::new(bytes)).ok()?;
+    let shaders = zip.file_names().any(|n| n.is_ok_and(|n| n.starts_with("shaders/")));
+    Some(if shaders { Kind::Shader } else { Kind::ResourcePack })
+}
+
+/// Copies files dropped on the window into the instance. Never replaces a file; each
+/// addition is recorded in a snapshot so it can be undone.
+#[tauri::command]
+pub async fn add_files(app: AppHandle, instance_id: i64, paths: Vec<String>) -> AppResult<BatchResult> {
+    let root = db::with(&app, |c| instances::path_of(c, instance_id))?;
+    util::ensure_minecraft_closed(&root)?;
+    let data = app.state::<DataDir>();
+    let mut rec = db::with(&app, |c| Recorder::start(c, &data, instance_id, "install"))?;
+    let (mut done, mut failed) = (0, Vec::new());
+    for p in paths {
+        let src = PathBuf::from(&p);
+        let name = src.file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+        let added = (|| -> AppResult<String> {
+            let bytes = fs::read(&src)?;
+            let kind = kind_for(&name, &bytes)
+                .ok_or_else(|| AppError::Invalid("Not a mod (.jar) or pack (.zip)".into()))?;
+            let dir = root.join(kind.dir());
+            let dest = util::child(&dir, &name)?;
+            if dest.exists() || util::child(&dir, &format!("{name}.disabled"))?.exists() {
+                return Err(AppError::Invalid("Already installed".into()));
+            }
+            fs::create_dir_all(&dir)?;
+            let tmp = PathBuf::from(format!("{}.fluxwb-part", dest.display()));
+            fs::write(&tmp, &bytes)?;
+            fs::rename(&tmp, &dest)?;
+            Ok(format!("{}/{name}", kind.dir()))
+        })();
+        match added {
+            Ok(rel) => {
+                let entry = Entry { title: name, new: Some(rel), ..Default::default() };
+                db::with(&app, |c| rec.record(c, entry))?;
+                done += 1;
+            }
+            Err(e) => failed.push(Failure { file_name: name, error: e.to_string() }),
+        }
+    }
+    let snapshot_id = db::with(&app, |c| rec.finish(c))?;
+    Ok(BatchResult { snapshot_id, done, failed })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn dropped_files_go_to_the_right_folder() {
+        let mut buf = Cursor::new(Vec::new());
+        {
+            let mut z = zip::ZipWriter::new(&mut buf);
+            z.start_file("shaders/final.fsh", SimpleFileOptions::default()).unwrap();
+            z.finish().unwrap();
+        }
+        let shader = buf.into_inner();
+        assert_eq!(kind_for("a.JAR", b""), Some(Kind::Mod));
+        assert_eq!(kind_for("s.zip", &shader), Some(Kind::Shader));
+        assert_eq!(kind_for("p.zip", b"not a zip"), None);
+        assert_eq!(kind_for("notes.txt", b""), None);
+    }
 
     #[test]
     fn only_allowed_https_hosts() {

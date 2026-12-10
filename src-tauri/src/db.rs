@@ -78,6 +78,12 @@ const MIGRATIONS: &[&str] = &[
         name TEXT NOT NULL UNIQUE,
         spec TEXT NOT NULL
     );",
+    // Named sets of projects to install into any instance.
+    "CREATE TABLE presets (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL UNIQUE,
+        items TEXT NOT NULL
+    );",
 ];
 
 pub fn open(path: &Path) -> AppResult<Connection> {
