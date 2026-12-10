@@ -37,7 +37,7 @@ jobs:
           workspaces: src-tauri
 
       - run: pnpm install --frozen-lockfile
-      - run: pnpm lint && pnpm typecheck
+      - run: pnpm lint && pnpm typecheck && pnpm test
       - run: cargo clippy --all-targets -- -D warnings && cargo test
         working-directory: src-tauri
 

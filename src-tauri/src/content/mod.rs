@@ -568,6 +568,62 @@ mod tests {
         println!("identified {}/{}", found.len(), files.len());
     }
 
+    /// Identification and the bulk update lookup against a mocked Modrinth API.
+    #[test]
+    fn identifies_and_finds_updates_with_mocked_modrinth() {
+        let version = |id: &str, number: &str| {
+            serde_json::json!({
+                "id": id, "project_id": "P1", "name": number, "version_number": number,
+                "version_type": "release", "date_published": "2026-12-01T00:00:00Z",
+                "game_versions": ["26.4"], "loaders": ["fabric"], "dependencies": [],
+                "files": [{"url": format!("https://cdn.modrinth.com/{id}.jar"), "filename": format!("{id}.jar"),
+                           "primary": true, "size": 3, "hashes": {"sha1": "aaa", "sha512": "bbb"}}]
+            })
+        };
+        let server = crate::mock_http::serve(vec![
+            ("/version_files/update", serde_json::json!({ "aaa": version("V2", "2.0") }).to_string()),
+            ("/version_files", serde_json::json!({ "aaa": version("V1", "1.0") }).to_string()),
+            (
+                "/projects",
+                serde_json::json!([{
+                    "id": "P1", "slug": "mymod", "title": "My Mod", "description": "", "icon_url": null,
+                    "client_side": "required", "server_side": "unsupported", "project_type": "mod",
+                    "categories": ["utility"], "team": "T1"
+                }])
+                .to_string(),
+            ),
+            (
+                "/teams",
+                serde_json::json!([[{"team_id": "T1", "role": "Owner", "user": {"username": "maker"}}]])
+                    .to_string(),
+            ),
+        ]);
+        modrinth::TEST_BASE.with(|b| *b.borrow_mut() = Some(server.base.clone()));
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+
+        let found = rt.block_on(fetch_remotes(&["aaa".into(), "zzz".into()])).unwrap();
+        let r = &found["aaa"];
+        assert_eq!(
+            (r.title.as_str(), r.author.as_deref(), r.version_number.as_str(), r.server_side.as_deref()),
+            ("My Mod", Some("maker"), "1.0", Some("unsupported"))
+        );
+        assert!(!found.contains_key("zzz"));
+
+        let latest = rt
+            .block_on(modrinth::latest_by_hash(&["aaa".into()], &["fabric".into()], &["26.4".into()]))
+            .unwrap();
+        assert_eq!(latest["aaa"].version_number, "2.0");
+        let sent = server.requests.lock().unwrap().clone();
+        let update = sent.iter().find(|r| r.path == "/version_files/update").expect("update request");
+        assert_eq!(update.method, "POST");
+        let body: serde_json::Value = serde_json::from_str(&update.body).unwrap();
+        assert_eq!(
+            (body["loaders"][0].as_str(), body["game_versions"][0].as_str()),
+            (Some("fabric"), Some("26.4"))
+        );
+        modrinth::TEST_BASE.with(|b| *b.borrow_mut() = None);
+    }
+
     #[test]
     fn ambiguous_version_is_not_guessed() {
         let items = [item(Kind::Mod, true, &[Loader::Fabric], Some(&["26.3", "26.4"]))];

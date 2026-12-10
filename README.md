@@ -2,15 +2,23 @@
 
 A desktop mod manager and updater for Minecraft on Windows and Linux. It works with instances from any launcher (Modrinth App, Prism/MultiMC, CurseForge, vanilla and others), pulls mods from Modrinth, CurseForge and GitHub, and can sync mods and settings between instances.
 
-> Early development: most features below are not built yet.
+![Library](docs/screenshots/library.png)
 
-## Features (planned)
+## Features
 
-- Find instances automatically or add any folder by hand
-- Identify installed mods, resource packs and shaders by file hash
-- Check for and install updates, with snapshots so any update can be rolled back
-- Search Modrinth and CurseForge together, including a client-side-only filter
-- Copy or sync mods, configs and packs between instances
+- **Instances from any launcher.** Scan for Modrinth App, Prism/MultiMC, CurseForge, ATLauncher, GDLauncher and vanilla instances, or add any folder.
+- **Library.** Every mod, resource pack and shader, identified by file hash on Modrinth, then CurseForge, then any GitHub repo you linked. Enable/disable (`.disabled`, like the Modrinth App and Prism), bulk actions, move to trash, and a banner for problems: duplicates, wrong loader or Minecraft version, incompatibilities and missing dependencies. It refreshes by itself when files change outside FluxWB, and you can drop jars or zips onto the window.
+- **Updates.** Check one instance or all of them, on launch or on a schedule, with optional notifications. Release, beta and alpha channels globally or per mod; pin mods; preview a move to another Minecraft version. Every update is snapshotted, so you can roll back a batch or a single file from History.
+- **Browse.** Search Modrinth and CurseForge together (duplicates merged), with version, loader, category and a one-click **client-side only** filter. Suggestions for the instance (missing dependencies, common pairings, popular with your mods), project pages, and installs that pull in required dependencies.
+- **GitHub releases.** Paste a repo link, pick the right `.jar` (picked automatically by loader and version, or by your own pattern), and keep getting its new releases as updates.
+- **Sync.** Copy, mirror or smart-sync mods, configs, packs, options and more between instances, with a full diff preview, conflict policy, glob filters and saved profiles. Smart sync downloads the right mod versions for a target on another Minecraft version.
+- **Export and import.** `.mrpack` (Modrinth modpack), JSON, text or CSV. Import a `.mrpack` into an instance or a new folder.
+- **Presets.** Save a set of mods ("performance pack") and install it into any instance with the right versions.
+- **Safe by default.** Nothing is deleted outright: replaced files go into snapshots, removed ones to the trash. Downloads are verified by hash, paths can't leave the instance folder, and API keys live only in your system keychain.
+
+| Browse                                 | Updates                                  | Sync                               |
+| -------------------------------------- | ---------------------------------------- | ---------------------------------- |
+| ![Browse](docs/screenshots/browse.png) | ![Updates](docs/screenshots/updates.png) | ![Sync](docs/screenshots/sync.png) |
 
 ## Install
 
@@ -54,9 +62,11 @@ pnpm tauri build    # build installers into src-tauri/target/release/bundle
 Checks:
 
 ```sh
-pnpm lint && pnpm typecheck
+pnpm lint && pnpm typecheck && pnpm test
 cd src-tauri && cargo test && cargo clippy --all-targets -- -D warnings
 ```
+
+If something goes wrong, **Logs → Copy debug info** copies the app version, platform, settings (never your keys) and recent activity for a bug report.
 
 ## Releases
 

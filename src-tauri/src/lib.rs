@@ -9,6 +9,8 @@ mod instances;
 mod jobs;
 mod links;
 mod logs;
+#[cfg(test)]
+mod mock_http;
 mod presets;
 mod problems;
 mod recommend;

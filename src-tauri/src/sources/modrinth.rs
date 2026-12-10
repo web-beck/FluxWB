@@ -9,6 +9,20 @@ use crate::error::AppResult;
 use crate::http::{CLIENT, json};
 
 pub const API: &str = "https://api.modrinth.com/v2";
+
+#[cfg(test)]
+thread_local! {
+    /// Tests point the client at a mock server here; release builds can't.
+    pub static TEST_BASE: std::cell::RefCell<Option<String>> = const { std::cell::RefCell::new(None) };
+}
+
+fn url(path: &str) -> String {
+    #[cfg(test)]
+    if let Some(base) = TEST_BASE.with(|b| b.borrow().clone()) {
+        return format!("{base}{path}");
+    }
+    format!("{API}{path}")
+}
 /// Modrinth caps list endpoints; stay well under it.
 const BATCH: usize = 100;
 
@@ -113,9 +127,7 @@ pub async fn versions_by_hash(sha1s: &[String]) -> AppResult<HashMap<String, Ver
     let mut out = HashMap::new();
     for chunk in sha1s.chunks(BATCH * 5) {
         let body = json!({ "hashes": chunk, "algorithm": "sha1" });
-        out.extend(
-            json::<HashMap<String, Version>>(CLIENT.post(format!("{API}/version_files")).json(&body)).await?,
-        );
+        out.extend(json::<HashMap<String, Version>>(CLIENT.post(url("/version_files")).json(&body)).await?);
     }
     Ok(out)
 }
@@ -131,8 +143,7 @@ pub async fn latest_by_hash(
     for chunk in sha1s.chunks(BATCH * 5) {
         let body = json!({ "hashes": chunk, "algorithm": "sha1", "loaders": loaders, "game_versions": game_versions });
         out.extend(
-            json::<HashMap<String, Version>>(CLIENT.post(format!("{API}/version_files/update")).json(&body))
-                .await?,
+            json::<HashMap<String, Version>>(CLIENT.post(url("/version_files/update")).json(&body)).await?,
         );
     }
     Ok(out)
@@ -142,13 +153,13 @@ pub async fn projects(ids: &[String]) -> AppResult<Vec<Project>> {
     let mut out = Vec::new();
     for chunk in ids.chunks(BATCH) {
         let ids = serde_json::to_string(chunk)?;
-        out.extend(json::<Vec<Project>>(CLIENT.get(format!("{API}/projects")).query(&[("ids", ids)])).await?);
+        out.extend(json::<Vec<Project>>(CLIENT.get(url("/projects")).query(&[("ids", ids)])).await?);
     }
     Ok(out)
 }
 
 pub async fn project(id_or_slug: &str) -> AppResult<Project> {
-    json(CLIENT.get(format!("{API}/project/{id_or_slug}"))).await
+    json(CLIENT.get(url(&format!("/project/{id_or_slug}")))).await
 }
 
 /// A project's versions, newest first, optionally filtered by loader and game version.
@@ -164,14 +175,14 @@ pub async fn project_versions(
     if !game_versions.is_empty() {
         q.push(("game_versions", serde_json::to_string(game_versions)?));
     }
-    json(CLIENT.get(format!("{API}/project/{id}/version")).query(&q)).await
+    json(CLIENT.get(url(&format!("/project/{id}/version"))).query(&q)).await
 }
 
 pub async fn versions(ids: &[String]) -> AppResult<Vec<Version>> {
     let mut out = Vec::new();
     for chunk in ids.chunks(BATCH) {
         let ids = serde_json::to_string(chunk)?;
-        out.extend(json::<Vec<Version>>(CLIENT.get(format!("{API}/versions")).query(&[("ids", ids)])).await?);
+        out.extend(json::<Vec<Version>>(CLIENT.get(url("/versions")).query(&[("ids", ids)])).await?);
     }
     Ok(out)
 }
@@ -181,8 +192,7 @@ pub async fn team_owners(team_ids: &[String]) -> AppResult<HashMap<String, Strin
     let mut out = HashMap::new();
     for chunk in team_ids.chunks(BATCH) {
         let ids = serde_json::to_string(chunk)?;
-        let teams: Vec<Vec<TeamMember>> =
-            json(CLIENT.get(format!("{API}/teams")).query(&[("ids", ids)])).await?;
+        let teams: Vec<Vec<TeamMember>> = json(CLIENT.get(url("/teams")).query(&[("ids", ids)])).await?;
         for team in teams {
             if let Some(m) = team.iter().find(|m| m.role.eq_ignore_ascii_case("owner")).or(team.first()) {
                 out.insert(m.team_id.clone(), m.user.username.clone());
@@ -202,7 +212,7 @@ pub struct GameVersionTag {
 
 /// Every Minecraft version Modrinth knows, newest first.
 pub async fn game_versions() -> AppResult<Vec<GameVersionTag>> {
-    json(CLIENT.get(format!("{API}/tag/game_version"))).await
+    json(CLIENT.get(url("/tag/game_version"))).await
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -245,7 +255,7 @@ pub async fn search(
         ("offset", offset.to_string()),
         ("limit", limit.to_string()),
     ];
-    json(CLIENT.get(format!("{API}/search")).query(&q)).await
+    json(CLIENT.get(url("/search")).query(&q)).await
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -257,5 +267,5 @@ pub struct CategoryTag {
 }
 
 pub async fn categories() -> AppResult<Vec<CategoryTag>> {
-    json(CLIENT.get(format!("{API}/tag/category"))).await
+    json(CLIENT.get(url("/tag/category"))).await
 }
