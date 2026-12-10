@@ -24,6 +24,7 @@ import {
 } from "../hooks/useContent";
 import { Button, ErrorText, IconButton, InstanceIcon, Progress, Switch, inputClass } from "../components/ui";
 import { Modal } from "../components/Modal";
+import { ProblemsBanner } from "../components/ProblemsBanner";
 
 export function LibraryView({ instance }: { instance: Instance }) {
   const { query, refresh, jobId, cancel } = useContent(instance.id);
@@ -145,6 +146,7 @@ export function LibraryView({ instance }: { instance: Instance }) {
           {query.data.offline ? t("library.offline") : t("library.warning", { message: query.data.warning })}
         </p>
       )}
+      <ProblemsBanner instance={instance} stamp={query.dataUpdatedAt} />
       {error && (
         <div className="px-6 pt-3">
           <ErrorText>{String(error)}</ErrorText>

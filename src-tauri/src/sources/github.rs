@@ -90,6 +90,7 @@ async fn get<T: serde::de::DeserializeOwned>(url: reqwest::Url) -> AppResult<T> 
         req = req.bearer_auth(token);
     }
     let res = req.send().await?;
+    http::log_response(&res);
     let used_up = res.headers().get("x-ratelimit-remaining").is_some_and(|v| v == "0");
     if matches!(res.status().as_u16(), 403 | 429) && used_up {
         return Err(AppError::Api(

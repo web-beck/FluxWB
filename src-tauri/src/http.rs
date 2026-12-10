@@ -32,6 +32,7 @@ pub static CLIENT: LazyLock<reqwest::Client> = LazyLock::new(|| {
 pub async fn send(req: RequestBuilder) -> AppResult<Response> {
     for _ in 0..3 {
         let res = req.try_clone().expect("request bodies are never streams").send().await?;
+        log_response(&res);
         if res.status().as_u16() != 429 {
             return check(res).await;
         }
@@ -43,6 +44,14 @@ pub async fn send(req: RequestBuilder) -> AppResult<Response> {
         tokio::time::sleep(Duration::from_secs(wait)).await;
     }
     Err(AppError::Api("The server is limiting requests. Try again in a minute.".into()))
+}
+
+/// One log line per response: method isn't known here, so host, path and status.
+pub fn log_response(res: &Response) {
+    let url = res.url();
+    let target: String =
+        format!("{}{}", url.host_str().unwrap_or(""), url.path()).chars().take(160).collect();
+    crate::logs::info(format!("{} {target}", res.status().as_u16()));
 }
 
 pub async fn json<T: DeserializeOwned>(req: RequestBuilder) -> AppResult<T> {

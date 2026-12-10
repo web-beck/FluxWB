@@ -57,8 +57,6 @@
   "loader.vanilla": "Vanilla",
   "action.cancel": "Cancel",
   "action.close": "Close",
-  "placeholder.title": "{view} is on the way",
-  "placeholder.body": "This screen arrives in milestone {n}.",
   "settings.appearance": "Appearance",
   "settings.theme": "Theme",
   "settings.theme.dark": "Dark",
@@ -301,5 +299,15 @@
   "sync.apply": "Sync {n} changes",
   "sync.confirmDelete": "Mirror will delete {n} file(s) from the target:\n\n{files}\n\nThey’re saved in a snapshot, so you can roll back from History.",
   "sync.done": "{name}: {n} changed.",
-  "history.label.sync": "Synced {n} file(s)"
+  "history.label.sync": "Synced {n} file(s)",
+  "logs.errorsOnly": "Errors only",
+  "logs.copy": "Copy debug info",
+  "logs.copied": "Copied: version, platform, settings (no keys) and recent log lines. Paste it into your bug report.",
+  "logs.empty": "Nothing logged yet.",
+  "problems.title": "{n} possible problem(s) with these mods",
+  "problems.duplicate": "{title} is installed more than once: {files}",
+  "problems.missing": "{title} needs {detail}, which isn’t installed",
+  "problems.loader": "{title} is made for {detail}, not this instance’s loader",
+  "problems.version": "{title} is for Minecraft {detail}, not {mc}",
+  "problems.incompatible": "{title} says it doesn’t work with {detail}"
 }

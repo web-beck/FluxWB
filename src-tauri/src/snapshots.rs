@@ -74,6 +74,14 @@ impl Recorder {
     }
 
     pub fn record(&mut self, conn: &Connection, entry: Entry) -> AppResult<()> {
+        let change = match (&entry.old, &entry.new) {
+            (None, Some(n)) => format!("added {n}"),
+            (Some(o), None) => format!("removed {o}"),
+            (Some(o), Some(n)) if o == n => format!("replaced {n}"),
+            (Some(o), Some(n)) => format!("replaced {o} with {n}"),
+            (None, None) => String::new(),
+        };
+        crate::logs::info(format!("snapshot {}: {change}", self.id));
         self.entries.push(entry);
         conn.execute(
             "UPDATE snapshots SET entries = ?1 WHERE id = ?2",
@@ -132,6 +140,10 @@ pub fn rollback(conn: &Connection, data: &DataDir, id: i64, index: Option<usize>
     let (instance_id, mut entries) = load(conn, id)?;
     let instance = instances::path_of(conn, instance_id)?;
     util::ensure_minecraft_closed(&instance)?;
+    crate::logs::info(format!(
+        "rolling back snapshot {id}{}",
+        index.map(|i| format!(" entry {i}")).unwrap_or_default()
+    ));
     let saved = root(data).join(id.to_string());
     let targets: Vec<usize> = match index {
         Some(i) if entries.get(i).is_some_and(|e| !e.rolled_back) => vec![i],

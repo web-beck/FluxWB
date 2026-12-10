@@ -360,6 +360,21 @@ export interface SyncProfile {
   spec: SyncSpec;
 }
 
+export interface Problem {
+  kind: "duplicate" | "missing" | "loader" | "version" | "incompatible";
+  title: string;
+  files: string[];
+  /** The other mod, loader or versions involved. */
+  detail: string;
+}
+
+export interface LogLine {
+  /** Milliseconds since the epoch. */
+  at: number;
+  level: "info" | "error";
+  message: string;
+}
+
 export interface Suggestion {
   hit: Hit;
   /** Title of the installed mod that led to it. */
@@ -458,6 +473,11 @@ export const api = {
   listSyncProfiles: () => invoke<SyncProfile[]>("list_sync_profiles"),
   saveSyncProfile: (name: string, spec: SyncSpec) => invoke<null>("save_sync_profile", { name, spec }),
   deleteSyncProfile: (id: number) => invoke<null>("delete_sync_profile", { id }),
+  listProblems: (instanceId: number, jobId: string) =>
+    invoke<Problem[]>("list_problems", { instanceId, jobId }),
+  getLogs: () => invoke<LogLine[]>("get_logs"),
+  /** Version, platform, settings (never keys) and recent log lines for bug reports. */
+  debugInfo: () => invoke<string>("debug_info"),
   recommendations: (instanceId: number, jobId: string, kind: ContentKind) =>
     invoke<Recommendations>("recommendations", { instanceId, jobId, kind }),
   /** `pattern` null uses the one saved for the repo in this instance. */

@@ -8,6 +8,8 @@ mod http;
 mod instances;
 mod jobs;
 mod links;
+mod logs;
+mod problems;
 mod recommend;
 mod secrets;
 mod settings;
@@ -87,6 +89,7 @@ pub fn run() {
             browse::install_plan,
             browse::install_versions,
             recommend::recommendations,
+            problems::list_problems,
             links::github_releases,
             links::set_github_pattern,
             links::github_link,
@@ -99,6 +102,8 @@ pub fn run() {
             snapshots::list_snapshots,
             snapshots::rollback_snapshot,
             snapshots::delete_snapshot,
+            logs::get_logs,
+            logs::debug_info,
             jobs::cancel_job,
         ])
         .run(tauri::generate_context!())

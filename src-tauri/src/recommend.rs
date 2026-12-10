@@ -13,6 +13,7 @@ use crate::db;
 use crate::error::AppResult;
 use crate::instances::{self, Meta};
 use crate::jobs::Job;
+use crate::problems;
 use crate::sources::{self, modrinth};
 
 /// (installed, suggested) Modrinth slugs: mods people usually run together.
@@ -123,9 +124,7 @@ pub async fn recommendations(
     let list = content::load(&app, instance_id, &job, false).await?;
     let meta = db::with(&app, |c| instances::meta_of(c, instance_id))?;
     let remotes: Vec<_> = list.items.iter().filter_map(|i| Some((i, i.remote.as_ref()?))).collect();
-    // Ids and slugs of everything installed; slugs often match across sources.
-    let have: HashSet<String> =
-        remotes.iter().flat_map(|(_, r)| [Some(r.project_id.clone()), r.slug.clone()]).flatten().collect();
+    let have = problems::installed_keys(&list.items);
 
     let filters = SearchFilters {
         source: Source::Modrinth,
@@ -186,19 +185,8 @@ pub async fn recommendations(
         .collect();
     out.pairings = suggestions(&pairs, &meta, &have).await?;
 
-    let version_ids: Vec<String> = mods.iter().map(|(_, r)| r.version_id.clone()).collect();
-    let mut needed: Vec<(String, String)> = Vec::new();
-    for v in modrinth::versions(&version_ids).await? {
-        let Some((_, by)) = mods.iter().find(|(_, r)| r.version_id == v.id) else { continue };
-        for d in v.dependencies.iter().filter(|d| d.dependency_type == "required") {
-            if let Some(pid) = &d.project_id
-                && !have.contains(pid)
-                && !needed.iter().any(|(id, _)| id == pid)
-            {
-                needed.push((pid.clone(), by.title.clone()));
-            }
-        }
-    }
+    let pairs: Vec<(&content::Item, &content::Remote)> = mods.iter().map(|(i, r)| (*i, *r)).collect();
+    let (needed, _) = problems::dependency_issues(&pairs, &have).await?;
     out.missing = suggestions(&needed, &meta, &have).await?;
     Ok(out)
 }

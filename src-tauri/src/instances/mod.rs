@@ -112,6 +112,10 @@ pub fn path_of(conn: &Connection, id: i64) -> AppResult<PathBuf> {
     Ok(i.path)
 }
 
+pub fn count(conn: &Connection) -> AppResult<i64> {
+    Ok(conn.query_row("SELECT count(*) FROM instances", [], |r| r.get(0))?)
+}
+
 pub fn meta_of(conn: &Connection, id: i64) -> AppResult<Meta> {
     Ok(get(conn, id)?.meta)
 }

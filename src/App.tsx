@@ -1,27 +1,20 @@
 import { useEffect } from "react";
 import { useSettings } from "./hooks/useSettings";
 import { useInstances, useSelectedInstance } from "./hooks/useInstances";
-import { useUi, type View } from "./store";
+import { useUi } from "./store";
 import { t } from "./lib/i18n";
 import { Sidebar } from "./components/Sidebar";
 import { TopBar } from "./components/TopBar";
 import { InstanceDialogs } from "./components/InstanceDialogs";
 import { Button } from "./components/ui";
 import { SettingsView } from "./views/SettingsView";
-import { Placeholder } from "./views/Placeholder";
+import { LogsView } from "./views/LogsView";
 import { LibraryView } from "./views/LibraryView";
 import { UpdatesView } from "./views/UpdatesView";
 import { HistoryView } from "./views/HistoryView";
 import { SyncView } from "./views/SyncView";
 import { BrowseView } from "./views/BrowseView";
 import { useAutoCheck } from "./hooks/useUpdates";
-
-const MILESTONE: Record<
-  Exclude<View, "settings" | "library" | "updates" | "history" | "browse" | "sync">,
-  number
-> = {
-  logs: 10,
-};
 
 export default function App() {
   const view = useUi((s) => s.view);
@@ -37,14 +30,13 @@ export default function App() {
   let content;
   if (view === "settings") content = <SettingsView />;
   else if (view !== "logs" && instances?.length === 0) content = <Welcome />;
-  else if (view === "logs") content = <Placeholder view={view} milestone={MILESTONE[view]} />;
+  else if (view === "logs") content = <LogsView />;
   else if (!instance) content = <Hint text={t("library.pick")} />;
   else if (view === "library") content = <LibraryView key={instance.id} instance={instance} />;
   else if (view === "updates") content = <UpdatesView key={instance.id} instance={instance} />;
   else if (view === "browse") content = <BrowseView key={instance.id} instance={instance} />;
   else if (view === "history") content = <HistoryView key={instance.id} instance={instance} />;
-  else if (view === "sync") content = <SyncView key={instance.id} instance={instance} />;
-  else content = <Placeholder view={view} milestone={MILESTONE[view]} />;
+  else content = <SyncView key={instance.id} instance={instance} />;
 
   return (
     <div className="flex h-full">

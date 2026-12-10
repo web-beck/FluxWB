@@ -32,7 +32,11 @@ impl AppError {
 // Tauri commands send errors to the frontend as plain strings.
 impl Serialize for AppError {
     fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
-        s.serialize_str(&self.to_string())
+        let msg = self.to_string();
+        if !matches!(self, AppError::Cancelled) {
+            crate::logs::error(&msg);
+        }
+        s.serialize_str(&msg)
     }
 }
 
