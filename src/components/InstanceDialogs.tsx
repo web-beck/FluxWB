@@ -98,7 +98,8 @@ function ScanList({ onDone }: { onDone: () => void }) {
       let first: number | null = null;
       for (const f of chosen) {
         try {
-          first ??= (await api.addInstance(f.path)).id;
+          const { id } = await api.addInstance(f.path);
+          first ??= id;
         } catch (e) {
           errors.push(`${f.name}: ${String(e)}`);
         }
