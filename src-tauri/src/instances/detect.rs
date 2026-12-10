@@ -33,6 +33,17 @@ impl Loader {
             _ => None,
         }
     }
+
+    /// Modrinth loader names whose mods run on this loader (Quilt also runs Fabric mods).
+    pub fn mod_loaders(self) -> &'static [&'static str] {
+        match self {
+            Self::Fabric => &["fabric"],
+            Self::Quilt => &["quilt", "fabric"],
+            Self::Forge => &["forge"],
+            Self::NeoForge => &["neoforge"],
+            Self::Vanilla => &[],
+        }
+    }
 }
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]

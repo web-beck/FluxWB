@@ -10,10 +10,11 @@ import { Button } from "./components/ui";
 import { SettingsView } from "./views/SettingsView";
 import { Placeholder } from "./views/Placeholder";
 import { LibraryView } from "./views/LibraryView";
+import { UpdatesView } from "./views/UpdatesView";
+import { HistoryView } from "./views/HistoryView";
+import { useAutoCheck } from "./hooks/useUpdates";
 
-const MILESTONE: Record<Exclude<View, "settings" | "library">, number> = {
-  updates: 4,
-  history: 4,
+const MILESTONE: Record<Exclude<View, "settings" | "library" | "updates" | "history">, number> = {
   browse: 5,
   sync: 9,
   logs: 10,
@@ -24,6 +25,7 @@ export default function App() {
   const theme = useSettings().data?.theme;
   const instances = useInstances().data;
   const instance = useSelectedInstance();
+  useAutoCheck();
 
   useEffect(() => {
     if (theme) document.documentElement.dataset.theme = theme;
@@ -35,6 +37,8 @@ export default function App() {
   else if (view === "logs") content = <Placeholder view={view} milestone={MILESTONE[view]} />;
   else if (!instance) content = <Hint text={t("library.pick")} />;
   else if (view === "library") content = <LibraryView key={instance.id} instance={instance} />;
+  else if (view === "updates") content = <UpdatesView key={instance.id} instance={instance} />;
+  else if (view === "history") content = <HistoryView key={instance.id} instance={instance} />;
   else content = <Placeholder view={view} milestone={MILESTONE[view]} />;
 
   return (

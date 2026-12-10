@@ -7,7 +7,9 @@ mod instances;
 mod jobs;
 mod secrets;
 mod settings;
+mod snapshots;
 mod sources;
+mod updates;
 mod util;
 
 use std::sync::Mutex;
@@ -50,6 +52,14 @@ pub fn run() {
             content::list_content,
             content::set_content_enabled,
             content::trash_content,
+            updates::check_updates,
+            updates::apply_updates,
+            updates::set_content_pref,
+            updates::upgrade_preview,
+            updates::list_game_versions,
+            snapshots::list_snapshots,
+            snapshots::rollback_snapshot,
+            snapshots::delete_snapshot,
             jobs::cancel_job,
         ])
         .run(tauri::generate_context!())

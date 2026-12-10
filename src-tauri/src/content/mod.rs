@@ -96,10 +96,10 @@ pub struct Item {
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub struct ContentList {
-    items: Vec<Item>,
+    pub items: Vec<Item>,
     /// Identification used cached data only, with the reason.
-    warning: Option<String>,
-    offline: bool,
+    pub warning: Option<String>,
+    pub offline: bool,
 }
 
 struct LocalFile {
@@ -354,22 +354,23 @@ pub async fn list_content(
     job_id: String,
     refresh: bool,
 ) -> AppResult<ContentList> {
-    let root = db::with(&app, |c| instances::path_of(c, instance_id))?;
-    let job = Job::start(&app, job_id);
-    let app2 = app.clone();
-    let (items, job) = tauri::async_runtime::spawn_blocking(move || {
-        let items = scan_local(&app2.state::<Db>().0, &root, &job);
-        (items, job)
-    })
-    .await
-    .map_err(|e| AppError::Invalid(format!("scan failed: {e}")))?;
-    let mut items = items?;
-    job.progress(items.len(), items.len(), "");
-    drop(job);
+    load(&app, instance_id, &Job::start(&app, job_id), refresh).await
+}
 
-    let (warning, offline) = identify(&app, &mut items, refresh).await?;
+/// Scans, hashes and identifies an instance's content, and fills in an unknown
+/// Minecraft version or loader from what it finds.
+pub async fn load(app: &AppHandle, instance_id: i64, job: &Job, refresh: bool) -> AppResult<ContentList> {
+    let root = db::with(app, |c| instances::path_of(c, instance_id))?;
+    let (app2, job2) = (app.clone(), job.clone());
+    let mut items =
+        tauri::async_runtime::spawn_blocking(move || scan_local(&app2.state::<Db>().0, &root, &job2))
+            .await
+            .map_err(|e| AppError::Invalid(format!("scan failed: {e}")))??;
+    job.progress(items.len(), items.len(), "");
+
+    let (warning, offline) = identify(app, &mut items, refresh).await?;
     let (mc, loader) = infer(&items);
-    db::with(&app, |c| instances::fill_missing(c, instance_id, mc, loader))?;
+    db::with(app, |c| instances::fill_missing(c, instance_id, mc, loader))?;
     Ok(ContentList { items, warning, offline })
 }
 

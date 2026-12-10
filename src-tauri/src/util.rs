@@ -19,6 +19,17 @@ pub fn child(dir: &Path, name: &str) -> AppResult<PathBuf> {
     }
 }
 
+/// `root/rel` for a relative path like `mods/a.jar` or `config/x/y.toml`, refusing
+/// anything that could leave `root` (`..`, absolute paths, drive or network prefixes).
+/// This is the zip-slip guard for snapshots and modpack imports.
+pub fn join_rel(root: &Path, rel: &str) -> AppResult<PathBuf> {
+    let parts: Vec<&str> = rel.split(['/', '\\']).collect();
+    if parts.iter().any(|p| !is_plain_file_name(p)) {
+        return Err(AppError::Invalid(format!("Refusing unsafe path '{rel}'")));
+    }
+    Ok(parts.iter().fold(root.to_path_buf(), |acc, p| acc.join(p)))
+}
+
 /// A path on a local disk. Touching a `\\server\share` path makes Windows try to sign in
 /// to that server, which can leak the user's credentials hash.
 pub fn is_local_path(p: &Path) -> bool {
@@ -94,6 +105,20 @@ pub fn hex(bytes: &[u8]) -> String {
     bytes.iter().map(|b| format!("{b:02x}")).collect()
 }
 
+/// Copies every file under `from` into `to`, leaving files that already exist in `to` alone.
+pub fn copy_tree(from: &Path, to: &Path) -> std::io::Result<()> {
+    for e in std::fs::read_dir(from)?.flatten() {
+        let dest = to.join(e.file_name());
+        if e.file_type()?.is_dir() {
+            copy_tree(&e.path(), &dest)?;
+        } else if !dest.exists() {
+            std::fs::create_dir_all(to)?;
+            std::fs::copy(e.path(), dest)?;
+        }
+    }
+    Ok(())
+}
+
 pub fn now() -> i64 {
     std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map_or(0, |d| d.as_secs() as i64)
 }
@@ -124,6 +149,16 @@ mod tests {
             assert!(!is_local_path(Path::new(r"\\evil\share\icon.png")));
             assert!(!is_local_path(Path::new(r"\\?\UNC\evil\share\icon.png")));
             assert!(!is_local_path(Path::new("relative.png")));
+        }
+    }
+
+    #[test]
+    fn join_rel_stays_inside_root() {
+        let root = Path::new("/inst");
+        assert_eq!(join_rel(root, "mods/a.jar").unwrap(), root.join("mods").join("a.jar"));
+        assert_eq!(join_rel(root, r"config\x\y.toml").unwrap(), root.join("config").join("x").join("y.toml"));
+        for bad in ["", "../x", "mods/../../x", "/etc/passwd", r"C:\x", r"\\srv\s\x", "a/./b", "mods/.."] {
+            assert!(join_rel(root, bad).is_err(), "{bad}");
         }
     }
 

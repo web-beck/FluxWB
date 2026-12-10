@@ -1,13 +1,18 @@
 //! One shared HTTP client. Every request identifies FluxWB (Modrinth requires a
 //! descriptive User-Agent) and waits out rate limits instead of failing.
 
+use std::io::Write;
+use std::path::Path;
 use std::sync::LazyLock;
 use std::time::Duration;
 
 use reqwest::{RequestBuilder, Response};
 use serde::de::DeserializeOwned;
+use sha1::{Digest, Sha1};
+use sha2::{Sha256, Sha512};
 
 use crate::error::{AppError, AppResult};
+use crate::util::hex;
 
 // shortcut: no contact URL yet; add the public repo URL once the project has one.
 pub const USER_AGENT: &str =
@@ -42,6 +47,66 @@ pub async fn send(req: RequestBuilder) -> AppResult<Response> {
 
 pub async fn json<T: DeserializeOwned>(req: RequestBuilder) -> AppResult<T> {
     Ok(send(req).await?.json().await?)
+}
+
+/// Hashes a download must match; any that are set are checked.
+#[derive(Clone, Default)]
+pub struct Expect {
+    pub sha1: Option<String>,
+    pub sha256: Option<String>,
+    pub sha512: Option<String>,
+}
+
+/// Downloads `url` (HTTPS only) to `dest`, verifying hashes as it goes. On any failure,
+/// including a hash mismatch or `cancelled()` turning true, `dest` is removed.
+pub async fn download(
+    url: &str,
+    dest: &Path,
+    expect: &Expect,
+    cancelled: impl Fn() -> bool,
+) -> AppResult<()> {
+    let result = download_inner(url, dest, expect, cancelled).await;
+    if result.is_err() {
+        let _ = std::fs::remove_file(dest);
+    }
+    result
+}
+
+async fn download_inner(
+    url: &str,
+    dest: &Path,
+    expect: &Expect,
+    cancelled: impl Fn() -> bool,
+) -> AppResult<()> {
+    if !url.starts_with("https://") {
+        return Err(AppError::Invalid(format!("Refusing non-HTTPS download {url}")));
+    }
+    let mut res = send(CLIENT.get(url)).await?;
+    let mut file = std::fs::File::create(dest)?;
+    let (mut s1, mut s256, mut s512) = (Sha1::new(), Sha256::new(), Sha512::new());
+    while let Some(chunk) = res.chunk().await? {
+        if cancelled() {
+            return Err(AppError::Cancelled);
+        }
+        file.write_all(&chunk)?;
+        s1.update(&chunk);
+        s256.update(&chunk);
+        s512.update(&chunk);
+    }
+    file.sync_all()?;
+    let checks = [
+        (&expect.sha1, hex(&s1.finalize())),
+        (&expect.sha256, hex(&s256.finalize())),
+        (&expect.sha512, hex(&s512.finalize())),
+    ];
+    for (want, got) in checks {
+        if let Some(want) = want
+            && !want.eq_ignore_ascii_case(&got)
+        {
+            return Err(AppError::Invalid(format!("Download of {url} was corrupted (hash mismatch)")));
+        }
+    }
+    Ok(())
 }
 
 async fn check(res: Response) -> AppResult<Response> {

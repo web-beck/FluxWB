@@ -1,5 +1,6 @@
 import { t, type MessageKey } from "../lib/i18n";
 import { describe, useInstances } from "../hooks/useInstances";
+import { usePendingCount } from "../hooks/useUpdates";
 import { useUi, type View } from "../store";
 import { Button, ErrorText, InstanceIcon, inputClass } from "./ui";
 
@@ -74,12 +75,13 @@ function InstanceList() {
                 }`}
               >
                 <InstanceIcon name={i.name} url={i.iconUrl} />
-                <span className="min-w-0">
+                <span className="min-w-0 flex-1">
                   <span className={`block truncate text-sm ${active ? "font-medium" : ""}`}>{i.name}</span>
                   <span className={`block truncate text-xs ${i.missing ? "text-danger" : "text-muted"}`}>
                     {i.missing ? t("instances.missing") : describe({ ...i, loaderVersion: null })}
                   </span>
                 </span>
+                <UpdateBadge instanceId={i.id} />
               </button>
             </li>
           );
@@ -103,5 +105,18 @@ function NavButton({ view, label }: { view: View; label: MessageKey }) {
     >
       {t(label)}
     </button>
+  );
+}
+
+function UpdateBadge({ instanceId }: { instanceId: number }) {
+  const n = usePendingCount(instanceId);
+  if (!n) return null;
+  return (
+    <span
+      title={t("instances.updates", { n })}
+      className="shrink-0 rounded-full bg-accent px-1.5 text-[10px] font-semibold text-accent-fg"
+    >
+      {n}
+    </span>
   );
 }

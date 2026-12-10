@@ -20,6 +20,19 @@ pub enum Channel {
     Alpha,
 }
 
+impl Channel {
+    pub const ALL: [Channel; 3] = [Channel::Release, Channel::Beta, Channel::Alpha];
+
+    /// Modrinth's `version_type`.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Channel::Release => "release",
+            Channel::Beta => "beta",
+            Channel::Alpha => "alpha",
+        }
+    }
+}
+
 /// Unknown or missing fields fall back to defaults, so older saved settings keep loading.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default, rename_all = "camelCase")]

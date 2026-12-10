@@ -40,6 +40,22 @@ const MIGRATIONS: &[&str] = &[
         remote TEXT,
         checked_at INTEGER NOT NULL
     );",
+    // Per-mod update preferences, and the record of every batch of file changes that can be
+    // rolled back (the replaced files themselves live in <data dir>/snapshots/<id>/).
+    "CREATE TABLE content_prefs (
+        instance_id INTEGER NOT NULL,
+        project_id TEXT NOT NULL,
+        pinned INTEGER NOT NULL DEFAULT 0,
+        channel TEXT,
+        PRIMARY KEY (instance_id, project_id)
+    );
+    CREATE TABLE snapshots (
+        id INTEGER PRIMARY KEY,
+        instance_id INTEGER NOT NULL,
+        created_at INTEGER NOT NULL,
+        label TEXT NOT NULL,
+        entries TEXT NOT NULL
+    );",
 ];
 
 pub fn open(path: &Path) -> AppResult<Connection> {

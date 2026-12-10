@@ -1,4 +1,4 @@
-//! Where FluxWB keeps its data (database now; cache and snapshots later). The chosen folder
+//! Where FluxWB keeps its data (the database and update snapshots). The chosen folder
 //! is stored in a pointer file inside the OS default data folder, because it has to be
 //! known before the database can be opened.
 
@@ -97,6 +97,10 @@ pub fn move_data_dir(
         return Err(AppError::Invalid("FluxWB already uses that folder".into()));
     }
     copy_db(&db.0.lock().unwrap(), &target)?;
+    let snapshots = crate::snapshots::root(&dir);
+    if snapshots.is_dir() {
+        crate::util::copy_tree(&snapshots, &target.join("snapshots")).map_err(io)?;
+    }
     write_pointer(&dir.default, &target)?;
     app.restart()
 }

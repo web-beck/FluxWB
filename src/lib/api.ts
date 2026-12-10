@@ -124,6 +124,79 @@ export interface JobProgress {
   label: string;
 }
 
+export interface Update {
+  fileName: string;
+  kind: ContentKind;
+  projectId: string;
+  title: string;
+  iconUrl: string | null;
+  currentVersion: string;
+  versionId: string;
+  versionNumber: string;
+  versionType: Channel;
+  datePublished: string;
+  /** Markdown from the mod author; show as plain text. */
+  changelog: string | null;
+  pinned: boolean;
+  channel: Channel | null;
+}
+
+export interface UpdateCheck {
+  updates: Update[];
+  /** Items that could be checked (known on Modrinth). */
+  checked: number;
+  checkedAt: number;
+}
+
+export interface ContentPref {
+  pinned: boolean;
+  /** Least stable channel for this mod; null follows the global setting. */
+  channel: Channel | null;
+}
+
+export interface UpdateRequest {
+  kind: ContentKind;
+  fileName: string;
+  versionId: string;
+  title: string;
+  currentVersion: string;
+}
+
+export interface ApplyResult {
+  snapshotId: number | null;
+  updated: number;
+  failed: { fileName: string; error: string }[];
+}
+
+export interface SnapshotEntry {
+  title: string;
+  /** Paths relative to the instance folder. */
+  old: string | null;
+  new: string | null;
+  fromVersion: string | null;
+  toVersion: string | null;
+  rolledBack: boolean;
+}
+
+export interface Snapshot {
+  id: number;
+  instanceId: number;
+  createdAt: number;
+  label: "update";
+  entries: SnapshotEntry[];
+}
+
+export interface UpgradeRow {
+  fileName: string;
+  kind: ContentKind;
+  title: string;
+  enabled: boolean;
+  identified: boolean;
+  currentVersion: string | null;
+  targetVersion: string | null;
+  targetType: Channel | null;
+}
+
 export const api = {
   listContent: (instanceId: number, jobId: string, refresh: boolean) =>
     invoke<ContentList>("list_content", { instanceId, jobId, refresh }),
@@ -133,6 +206,20 @@ export const api = {
   trashContent: (instanceId: number, kind: ContentKind, fileNames: string[]) =>
     invoke<null>("trash_content", { instanceId, kind, fileNames }),
   cancelJob: (jobId: string) => invoke<null>("cancel_job", { jobId }),
+  checkUpdates: (instanceId: number, jobId: string) =>
+    invoke<UpdateCheck>("check_updates", { instanceId, jobId }),
+  applyUpdates: (instanceId: number, jobId: string, updates: UpdateRequest[]) =>
+    invoke<ApplyResult>("apply_updates", { instanceId, jobId, updates }),
+  setContentPref: (instanceId: number, projectId: string, pref: ContentPref) =>
+    invoke<null>("set_content_pref", { instanceId, projectId, pref }),
+  /** Dry run; changes nothing. */
+  upgradePreview: (instanceId: number, jobId: string, mcVersion: string) =>
+    invoke<UpgradeRow[]>("upgrade_preview", { instanceId, jobId, mcVersion }),
+  listGameVersions: () => invoke<string[]>("list_game_versions"),
+  listSnapshots: (instanceId: number) => invoke<Snapshot[]>("list_snapshots", { instanceId }),
+  /** Rolls back one entry, or the whole snapshot when `index` is null. */
+  rollbackSnapshot: (id: number, index: number | null) => invoke<null>("rollback_snapshot", { id, index }),
+  deleteSnapshot: (id: number) => invoke<null>("delete_snapshot", { id }),
   listInstances: () => invoke<Instance[]>("list_instances"),
   scanInstances: () => invoke<FoundInstance[]>("scan_instances"),
   addInstance: (path: string) => invoke<Instance>("add_instance", { path }),

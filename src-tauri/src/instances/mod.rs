@@ -112,6 +112,10 @@ pub fn path_of(conn: &Connection, id: i64) -> AppResult<PathBuf> {
     Ok(i.path)
 }
 
+pub fn meta_of(conn: &Connection, id: i64) -> AppResult<Meta> {
+    Ok(get(conn, id)?.meta)
+}
+
 /// Fills an unknown version or loader with a value inferred from the mods. Never
 /// overrides a known value or one the user set by hand.
 pub fn fill_missing(conn: &Connection, id: i64, mc: Option<String>, loader: Option<Loader>) -> AppResult<()> {
