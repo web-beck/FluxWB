@@ -72,7 +72,7 @@ export function BrowseView({ instance }: { instance: Instance }) {
   const prefer = useSettings().data?.preferSource ?? "modrinth";
   const [installing, setInstalling] = useState<InstallRoot[] | null>(null);
   const installed = useInstalled(instance.id);
-  const setView = useUi((s) => s.setView);
+  const setSection = useUi((s) => s.setSection);
 
   const keys = useQuery({ queryKey: ["secrets"], queryFn: api.secretStatus });
   const noKey = source === "curseforge" && keys.data?.curseforge === false;
@@ -325,7 +325,7 @@ export function BrowseView({ instance }: { instance: Instance }) {
           <div className="mx-auto max-w-md p-8 text-center">
             <p className="text-sm">{t("browse.cf.noKey")}</p>
             <p className="mt-1 text-xs text-muted">{t("settings.key.curseforge.help")}</p>
-            <Button className="mt-4" variant="primary" onClick={() => setView("settings")}>
+            <Button className="mt-4" variant="primary" onClick={() => setSection("settings")}>
               {t("browse.cf.openSettings")}
             </Button>
           </div>

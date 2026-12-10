@@ -4,6 +4,7 @@ import { useInstances, useSelectedInstance } from "./hooks/useInstances";
 import { useUi } from "./store";
 import { t } from "./lib/i18n";
 import { Sidebar } from "./components/Sidebar";
+import { NavRail } from "./components/NavRail";
 import { TopBar } from "./components/TopBar";
 import { InstanceDialogs } from "./components/InstanceDialogs";
 import { Button } from "./components/ui";
@@ -18,6 +19,7 @@ import { useAutoCheck } from "./hooks/useUpdates";
 
 export default function App() {
   const view = useUi((s) => s.view);
+  const section = useUi((s) => s.section);
   const theme = useSettings().data?.theme;
   const instances = useInstances().data;
   const instance = useSelectedInstance();
@@ -27,22 +29,28 @@ export default function App() {
     if (theme) document.documentElement.dataset.theme = theme;
   }, [theme]);
 
+  // Sections that work on an instance show the instance list and header.
+  const withInstances = section === "instances" || section === "browse";
   let content;
-  if (view === "settings") content = <SettingsView />;
-  else if (view !== "logs" && instances?.length === 0) content = <Welcome />;
-  else if (view === "logs") content = <LogsView />;
+  if (section === "settings") content = <SettingsView />;
+  else if (section === "logs") content = <LogsView />;
+  else if (section === "home") content = <ComingSoon section="home" milestone={9} />;
+  else if (section === "skins") content = <ComingSoon section="skins" milestone={5} />;
+  else if (section === "friends") content = <ComingSoon section="friends" milestone={11} />;
+  else if (instances?.length === 0) content = <Welcome />;
   else if (!instance) content = <Hint text={t("library.pick")} />;
+  else if (section === "browse") content = <BrowseView key={instance.id} instance={instance} />;
   else if (view === "library") content = <LibraryView key={instance.id} instance={instance} />;
   else if (view === "updates") content = <UpdatesView key={instance.id} instance={instance} />;
-  else if (view === "browse") content = <BrowseView key={instance.id} instance={instance} />;
   else if (view === "history") content = <HistoryView key={instance.id} instance={instance} />;
   else content = <SyncView key={instance.id} instance={instance} />;
 
   return (
     <div className="flex h-full">
-      <Sidebar />
+      <NavRail />
+      {withInstances && <Sidebar />}
       <div className="flex min-w-0 flex-1 flex-col">
-        <TopBar />
+        {withInstances && <TopBar />}
         <main className="flex-1 overflow-y-auto">{content}</main>
       </div>
       <InstanceDialogs />
@@ -63,6 +71,19 @@ function Welcome() {
           </Button>
           <Button onClick={() => openDialog("add")}>{t("welcome.add")}</Button>
         </div>
+      </div>
+    </div>
+  );
+}
+
+/** A section that later milestones fill in. */
+function ComingSoon({ section, milestone }: { section: "home" | "skins" | "friends"; milestone: number }) {
+  return (
+    <div className="grid h-full place-items-center p-8">
+      <div className="max-w-md text-center">
+        <h2 className="text-lg font-semibold">{t(`nav.${section}`)}</h2>
+        <p className="mt-2 text-sm text-muted">{t(`soon.${section}`)}</p>
+        <p className="mt-1 text-xs text-muted">{t("soon.milestone", { n: milestone })}</p>
       </div>
     </div>
   );

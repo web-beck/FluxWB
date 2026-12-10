@@ -1,10 +1,15 @@
 import { create } from "zustand";
 import { persist } from "zustand/middleware";
 
-export type View = "library" | "browse" | "updates" | "sync" | "history" | "settings" | "logs";
+/** Top-level areas of the app, from the navigation rail. */
+export type Section = "home" | "instances" | "browse" | "skins" | "friends" | "settings" | "logs";
+/** Tabs of the selected instance in the Instances section. */
+export type View = "library" | "updates" | "sync" | "history";
 export type Dialog = "add" | "scan" | "edit" | null;
 
 interface UiState {
+  section: Section;
+  setSection: (section: Section) => void;
   view: View;
   setView: (view: View) => void;
   instanceQuery: string;
@@ -18,8 +23,11 @@ interface UiState {
 export const useUi = create<UiState>()(
   persist(
     (set) => ({
+      section: "instances",
+      setSection: (section) => set({ section }),
       view: "library",
-      setView: (view) => set({ view }),
+      // Opening an instance tab always shows the Instances section.
+      setView: (view) => set({ view, section: "instances" }),
       instanceQuery: "",
       setInstanceQuery: (instanceQuery) => set({ instanceQuery }),
       selectedInstanceId: null,

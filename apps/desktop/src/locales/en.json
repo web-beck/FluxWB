@@ -351,5 +351,15 @@
   "settings.cache": "Cache",
   "settings.cache.clear": "Clear cache",
   "settings.cache.hint": "Forgets saved file hashes and source lookups. Links, preferences and History are kept.",
-  "settings.cache.done": "Cleared"
+  "settings.cache.done": "Cleared",
+  "nav.main": "Main",
+  "nav.home": "Home",
+  "nav.instances": "Instances",
+  "nav.skins": "Skins",
+  "nav.friends": "Friends",
+  "browse.into": "Installing into {name}",
+  "soon.home": "Jump back into recent instances and worlds, see update badges, news and your favorite servers.",
+  "soon.skins": "Preview, edit and apply skins and capes in 3D.",
+  "soon.friends": "See what your friends are playing and join them, with a FluxWB account.",
+  "soon.milestone": "Coming in launcher milestone {n}."
 }

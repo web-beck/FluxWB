@@ -90,7 +90,8 @@ pub struct Project {
     pub team: String,
     #[serde(default)]
     pub downloads: u64,
-    #[serde(default)]
+    /// The project endpoint calls it `followers`; search results call it `follows`.
+    #[serde(default, alias = "followers")]
     pub follows: u64,
     #[serde(default)]
     pub updated: String,
@@ -268,4 +269,18 @@ pub struct CategoryTag {
 
 pub async fn categories() -> AppResult<Vec<CategoryTag>> {
     json(CLIENT.get(url("/tag/category"))).await
+}
+
+#[cfg(test)]
+mod tests {
+    #[test]
+    fn project_followers_fill_follows() {
+        let p: super::Project = serde_json::from_value(serde_json::json!({
+            "id": "P", "slug": "p", "title": "P", "description": "", "icon_url": null,
+            "client_side": "required", "server_side": "optional", "project_type": "mod",
+            "team": "T", "followers": 42
+        }))
+        .unwrap();
+        assert_eq!(p.follows, 42);
+    }
 }

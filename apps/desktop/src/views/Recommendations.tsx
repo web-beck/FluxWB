@@ -43,7 +43,10 @@ export function Recommendations({
     },
     {
       title: t("recs.similar"),
-      hint: r.similarCategories.map((c) => c.replaceAll("-", " ")).join(", "),
+      hint: r.similarCategories
+        .map((c) => c.replaceAll("-", " "))
+        .join(", ")
+        .replace(/^./, (c) => c.toUpperCase()),
       items: r.similar.map((hit) => ({ hit })),
     },
     {
@@ -66,7 +69,7 @@ export function Recommendations({
         .map((s) => (
           <section key={s.title} aria-label={s.title}>
             <h3 className="px-2 text-sm font-semibold">{s.title}</h3>
-            {s.hint && <p className="px-2 text-xs text-muted capitalize">{s.hint}</p>}
+            {s.hint && <p className="px-2 text-xs text-muted">{s.hint}</p>}
             <ul>
               {s.items.map(({ hit, note }) => (
                 <HitCard

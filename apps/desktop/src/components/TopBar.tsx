@@ -3,10 +3,11 @@ import { describe, useSelectedInstance } from "../hooks/useInstances";
 import { useUi, type View } from "../store";
 import { Button, InstanceIcon } from "./ui";
 
-const TABS: View[] = ["library", "browse", "updates", "sync", "history"];
+const TABS: View[] = ["library", "updates", "sync", "history"];
 
 export function TopBar() {
   const view = useUi((s) => s.view);
+  const section = useUi((s) => s.section);
   const setView = useUi((s) => s.setView);
   const openDialog = useUi((s) => s.openDialog);
   const instance = useSelectedInstance();
@@ -29,7 +30,10 @@ export function TopBar() {
           <h1 className="text-sm font-medium text-muted">{t("instances.none")}</h1>
         )}
       </div>
-      <nav aria-label="Sections" className="ml-auto flex gap-1">
+      {section === "browse" && instance && (
+        <p className="ml-auto text-xs text-muted">{t("browse.into", { name: instance.name })}</p>
+      )}
+      <nav aria-label="Sections" className={`ml-auto flex gap-1 ${section === "instances" ? "" : "hidden"}`}>
         {TABS.map((tab) => (
           <button
             key={tab}

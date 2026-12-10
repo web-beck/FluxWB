@@ -1,7 +1,7 @@
-import { t, type MessageKey } from "../lib/i18n";
+import { t } from "../lib/i18n";
 import { describe, useInstances } from "../hooks/useInstances";
 import { usePendingCount } from "../hooks/useUpdates";
-import { useUi, type View } from "../store";
+import { useUi } from "../store";
 import { Button, ErrorText, InstanceIcon, inputClass } from "./ui";
 
 export function Sidebar() {
@@ -11,12 +11,7 @@ export function Sidebar() {
 
   return (
     <aside className="flex w-64 shrink-0 flex-col border-r border-line bg-surface">
-      <div className="flex items-center gap-2.5 px-4 pt-4 pb-3">
-        <img src="/logo.svg" alt="" className="size-7" />
-        <span className="text-[15px] font-semibold tracking-tight">{t("app.name")}</span>
-      </div>
-
-      <div className="space-y-2 px-3">
+      <div className="space-y-2 px-3 pt-4">
         <input
           type="search"
           value={query}
@@ -32,11 +27,6 @@ export function Sidebar() {
       </div>
 
       <InstanceList />
-
-      <div className="border-t border-line p-2">
-        <NavButton view="settings" label="nav.settings" />
-        <NavButton view="logs" label="nav.logs" />
-      </div>
     </aside>
   );
 }
@@ -46,8 +36,8 @@ function InstanceList() {
   const query = useUi((s) => s.instanceQuery.trim().toLowerCase());
   const selectedId = useUi((s) => s.selectedInstanceId);
   const select = useUi((s) => s.selectInstance);
-  const view = useUi((s) => s.view);
-  const setView = useUi((s) => s.setView);
+  const section = useUi((s) => s.section);
+  const setSection = useUi((s) => s.setSection);
 
   const shown = data?.filter((i) => i.name.toLowerCase().includes(query)) ?? [];
 
@@ -66,7 +56,8 @@ function InstanceList() {
                 type="button"
                 onClick={() => {
                   select(i.id);
-                  if (view === "settings" || view === "logs") setView("library");
+                  // Browse keeps installing into the picked instance; elsewhere, show it.
+                  if (section !== "browse") setSection("instances");
                 }}
                 aria-current={active ? "true" : undefined}
                 title={i.path}
@@ -88,23 +79,6 @@ function InstanceList() {
         })}
       </ul>
     </nav>
-  );
-}
-
-function NavButton({ view, label }: { view: View; label: MessageKey }) {
-  const active = useUi((s) => s.view === view);
-  const setView = useUi((s) => s.setView);
-  return (
-    <button
-      type="button"
-      onClick={() => setView(view)}
-      aria-current={active ? "page" : undefined}
-      className={`block w-full rounded-md px-3 py-1.5 text-left text-sm ${
-        active ? "bg-raised text-fg" : "text-muted hover:bg-raised hover:text-fg"
-      }`}
-    >
-      {t(label)}
-    </button>
   );
 }
 
