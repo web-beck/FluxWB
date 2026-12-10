@@ -10,6 +10,8 @@ export interface Settings {
   allowedChannels: Channel[];
   autoCheckOnLaunch: boolean;
   autoCheckHours: number;
+  /** Which copy to show when a project is on both Modrinth and CurseForge. */
+  preferSource: "modrinth" | "curseforge";
 }
 
 export interface SecretStatus {
@@ -311,6 +313,21 @@ export interface InstallPlan {
   warnings: string[];
 }
 
+export interface Suggestion {
+  hit: Hit;
+  /** Title of the installed mod that led to it. */
+  because: string;
+}
+
+export interface Recommendations {
+  popular: Hit[];
+  updated: Hit[];
+  similar: Hit[];
+  similarCategories: string[];
+  pairings: Suggestion[];
+  missing: Suggestion[];
+}
+
 export interface GhAsset {
   versionId: string;
   name: string;
@@ -387,6 +404,8 @@ export const api = {
     jobId: string,
     picks: { source: SourceKind; projectId: string; versionId: string }[],
   ) => invoke<BatchResult>("install_versions", { instanceId, jobId, picks }),
+  recommendations: (instanceId: number, jobId: string, kind: ContentKind) =>
+    invoke<Recommendations>("recommendations", { instanceId, jobId, kind }),
   /** `pattern` null uses the one saved for the repo in this instance. */
   githubReleases: (instanceId: number, url: string, pattern: string | null) =>
     invoke<GhProject>("github_releases", { instanceId, url, pattern }),

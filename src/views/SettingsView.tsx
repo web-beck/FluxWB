@@ -92,6 +92,20 @@ export function SettingsView() {
         </Row>
       </Section>
 
+      <Section title="settings.browse">
+        <Row label={t("settings.prefer")} hint={t("settings.prefer.hint")}>
+          <select
+            aria-label={t("settings.prefer")}
+            value={settings.preferSource}
+            onChange={(e) => update({ preferSource: e.target.value as Settings["preferSource"] })}
+            className="rounded-md border border-line bg-bg px-2 py-1 text-sm"
+          >
+            <option value="modrinth">{t("source.modrinth")}</option>
+            <option value="curseforge">{t("source.curseforge")}</option>
+          </select>
+        </Row>
+      </Section>
+
       <Section title="settings.downloads">
         <Row label={t("settings.concurrency")}>
           <input

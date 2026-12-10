@@ -10,7 +10,8 @@
     "tauri": "tauri",
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "test": "node --test src/**/*.test.ts"
   },
   "dependencies": {
     "@tanstack/react-query": "^5.108.7",

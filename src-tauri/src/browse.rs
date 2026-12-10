@@ -37,7 +37,7 @@ pub fn kind_of(project_type: &str) -> Option<Kind> {
 #[serde(rename_all = "camelCase")]
 pub struct Hit {
     source: Source,
-    id: String,
+    pub(crate) id: String,
     slug: String,
     title: String,
     description: String,
@@ -53,7 +53,7 @@ pub struct Hit {
 }
 
 impl Hit {
-    fn from_modrinth_hit(h: modrinth::SearchHit) -> Self {
+    pub(crate) fn from_modrinth_hit(h: modrinth::SearchHit) -> Self {
         Self {
             source: Source::Modrinth,
             url: format!("https://modrinth.com/{}/{}", h.project_type, h.slug),
@@ -71,7 +71,7 @@ impl Hit {
         }
     }
 
-    fn from_modrinth_project(p: &modrinth::Project, author: String) -> Self {
+    pub(crate) fn from_modrinth_project(p: &modrinth::Project, author: String) -> Self {
         Self {
             source: Source::Modrinth,
             id: p.id.clone(),
@@ -127,24 +127,24 @@ pub enum Env {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 pub struct SearchFilters {
-    source: Source,
-    query: String,
-    kind: Kind,
-    mc_version: Option<String>,
-    loader: Option<Loader>,
+    pub(crate) source: Source,
+    pub(crate) query: String,
+    pub(crate) kind: Kind,
+    pub(crate) mc_version: Option<String>,
+    pub(crate) loader: Option<Loader>,
     /// Category ids: names on Modrinth, numbers on CurseForge (which takes one).
-    categories: Vec<String>,
+    pub(crate) categories: Vec<String>,
     /// Modrinth only; CurseForge search has no environment filter.
-    env: Env,
-    sort: String,
-    offset: u32,
+    pub(crate) env: Env,
+    pub(crate) sort: String,
+    pub(crate) offset: u32,
 }
 
 const SORTS: [&str; 5] = ["relevance", "downloads", "follows", "newest", "updated"];
 const PAGE: u32 = 20;
 
 /// Modrinth search facets: a list of AND-ed groups, each an OR of `field:value`.
-fn facets(f: &SearchFilters) -> Vec<Vec<String>> {
+pub(crate) fn facets(f: &SearchFilters) -> Vec<Vec<String>> {
     let one = |s: String| vec![s];
     let mut out = vec![one(format!("project_type:{}", project_type(f.kind)))];
     if let Some(v) = &f.mc_version {

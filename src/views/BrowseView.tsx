@@ -1,6 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useInfiniteQuery, useQuery } from "@tanstack/react-query";
-import { Download, Heart } from "lucide-react";
 import {
   api,
   CONTENT_KINDS,
@@ -15,16 +14,22 @@ import {
   type Sort,
   type SourceKind,
 } from "../lib/api";
-import { compact, t } from "../lib/i18n";
+import { t } from "../lib/i18n";
+import { mergeHits } from "../lib/merge";
+import { useSettings } from "../hooks/useSettings";
+import { HitCard } from "../components/HitCard";
+import { Recommendations } from "./Recommendations";
 import { useContent } from "../hooks/useContent";
 import { useUi } from "../store";
-import { Button, ErrorText, InstanceIcon, inputClass } from "../components/ui";
+import { Button, ErrorText, inputClass } from "../components/ui";
 import { InstallDialog } from "../components/InstallDialog";
 import { ProjectPage } from "./ProjectPage";
 import { GitHubPanel } from "./GitHubPanel";
 
 const selectClass = "rounded-md border border-line bg-bg px-2 py-1.5 text-sm disabled:opacity-40";
-const SOURCES: SourceKind[] = ["modrinth", "curseforge", "github"];
+type Tab = "all" | SourceKind;
+const SOURCES: Tab[] = ["all", "modrinth", "curseforge", "github"];
+const PAGE = 20;
 
 function useDebounced<T>(value: T, ms: number) {
   const [v, setV] = useState(value);
@@ -52,7 +57,7 @@ export function useInstalled(instanceId: number) {
 }
 
 export function BrowseView({ instance }: { instance: Instance }) {
-  const [source, setSource] = useState<SourceKind>("modrinth");
+  const [source, setSource] = useState<Tab>("all");
   const [kind, setKind] = useState<ContentKind>("mod");
   const [text, setText] = useState("");
   const query = useDebounced(text.trim(), 300);
@@ -62,6 +67,9 @@ export function BrowseView({ instance }: { instance: Instance }) {
   const [sort, setSort] = useState<Sort>("relevance");
   const [categories, setCategories] = useState<string[]>([]);
   const [open, setOpen] = useState<Hit | null>(null);
+  // The landing page shows suggestions until the user searches, filters or asks for all.
+  const [browseAll, setBrowseAll] = useState(false);
+  const prefer = useSettings().data?.preferSource ?? "modrinth";
   const [installing, setInstalling] = useState<InstallRoot[] | null>(null);
   const installed = useInstalled(instance.id);
   const setView = useUi((s) => s.setView);
@@ -70,41 +78,65 @@ export function BrowseView({ instance }: { instance: Instance }) {
   const noKey = source === "curseforge" && keys.data?.curseforge === false;
   // GitHub has no search: repos are added by URL in GitHubPanel.
   const searchable = source !== "github" && !noKey;
+  // Categories come from Modrinth on the All tab.
+  const catSource: SourceKind = source === "all" || source === "github" ? "modrinth" : source;
+  const landing =
+    !query && categories.length === 0 && !browseAll && (source === "all" || source === "modrinth");
+  const filterEnv = source === "curseforge" ? "any" : env;
+  // CurseForge can't filter by Modrinth categories or by environment, so on the All tab
+  // its results only join a plain search.
+  const withCf =
+    source === "all" && keys.data?.curseforge === true && categories.length === 0 && env === "any";
+  const scope: SourceKind[] =
+    source === "all" ? (withCf ? ["modrinth", "curseforge"] : ["modrinth"]) : [catSource];
   const versions = useQuery({
     queryKey: ["gameVersions"],
     queryFn: api.listGameVersions,
     staleTime: Infinity,
   });
   const tags = useQuery({
-    queryKey: ["categories", source, kind],
-    queryFn: () => api.listCategories(source, kind),
+    queryKey: ["categories", catSource, kind],
+    queryFn: () => api.listCategories(catSource, kind),
     staleTime: Infinity,
     enabled: searchable,
   });
-  const filterEnv = source === "modrinth" ? env : "any";
   const results = useInfiniteQuery({
-    queryKey: ["search", { source, kind, query, mcVersion, loader, filterEnv, sort, categories }],
-    queryFn: ({ pageParam }) =>
-      api.searchProjects({
-        source,
-        query,
-        kind,
-        mcVersion,
-        loader,
-        categories,
-        env: filterEnv,
-        sort,
-        offset: pageParam,
-      }),
-    initialPageParam: 0,
-    getNextPageParam: (last, pages) => {
-      const loaded = pages.reduce((n, p) => n + p.hits.length, 0);
-      return last.hits.length > 0 && loaded < last.total ? loaded : undefined;
+    queryKey: ["search", { scope, kind, query, mcVersion, loader, filterEnv, sort, categories }],
+    queryFn: async ({ pageParam }) => {
+      const pages = await Promise.all(
+        scope.map((s) =>
+          api.searchProjects({
+            source: s,
+            query,
+            kind,
+            mcVersion,
+            loader,
+            categories,
+            env: filterEnv,
+            sort,
+            offset: pageParam,
+          }),
+        ),
+      );
+      const more = pages.some((p) => p.hits.length > 0 && pageParam + PAGE < p.total);
+      return { lists: pages.map((p) => p.hits), more };
     },
+    initialPageParam: 0,
+    getNextPageParam: (last, _pages, offset) => (last.more ? offset + PAGE : undefined),
     staleTime: 5 * 60_000,
-    enabled: searchable && keys.isSuccess,
+    enabled: searchable && keys.isSuccess && !landing,
   });
-  const hits = results.data?.pages.flatMap((p) => p.hits) ?? [];
+  const pages = results.data?.pages;
+  const hits = useMemo(
+    () =>
+      mergeHits(
+        scope.map((_, i) => pages?.flatMap((p) => p.lists[i] ?? []) ?? []),
+        prefer,
+      ),
+    // scope is derived from the query key's inputs, so pages already track it.
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [pages, prefer],
+  );
 
   // Infinite scroll: load the next page when the end of the list comes into view.
   const sentinel = useRef<HTMLDivElement>(null);
@@ -235,18 +267,16 @@ export function BrowseView({ instance }: { instance: Instance }) {
               ))}
             </select>
           )}
-          <select
-            aria-label={t("browse.env")}
-            value={filterEnv}
-            onChange={(e) => setEnv(e.target.value as Env)}
-            disabled={source !== "modrinth"}
-            title={source !== "modrinth" ? t("browse.env.unsupported") : undefined}
-            className={selectClass}
+          <button
+            type="button"
+            aria-pressed={filterEnv === "clientOnly"}
+            onClick={() => setEnv(env === "clientOnly" ? "any" : "clientOnly")}
+            disabled={source === "curseforge"}
+            title={source === "curseforge" ? t("browse.env.unsupported") : t("browse.clientOnly.hint")}
+            className={`rounded-full border px-3 py-1 text-sm disabled:opacity-40 ${filterEnv === "clientOnly" ? "border-accent bg-accent/15 text-fg" : "border-line text-muted hover:text-fg"}`}
           >
-            <option value="any">{t("browse.env.any")}</option>
-            <option value="clientOnly">{t("browse.env.clientOnly")}</option>
-            <option value="serverOnly">{t("browse.env.serverOnly")}</option>
-          </select>
+            {t("browse.clientOnly")}
+          </button>
           <details className="relative">
             <summary className={`${selectClass} cursor-pointer list-none`}>
               {t("browse.categories", { n: categories.length })}
@@ -272,7 +302,14 @@ export function BrowseView({ instance }: { instance: Instance }) {
           </details>
           <label className="ml-auto flex items-center gap-2 text-xs text-muted">
             {t("browse.sort")}
-            <select value={sort} onChange={(e) => setSort(e.target.value as Sort)} className={selectClass}>
+            <select
+              value={sort}
+              onChange={(e) => {
+                setSort(e.target.value as Sort);
+                setBrowseAll(true);
+              }}
+              className={selectClass}
+            >
               {SORTS.map((s) => (
                 <option key={s} value={s}>
                   {t(`browse.sort.${s}`)}
@@ -294,58 +331,37 @@ export function BrowseView({ instance }: { instance: Instance }) {
           </div>
         )}
         {results.error && <ErrorText>{String(results.error)}</ErrorText>}
-        {results.data && hits.length === 0 && (
+        {!landing && results.data && hits.length === 0 && (
           <p className="p-6 text-center text-sm text-muted">{t("browse.none")}</p>
+        )}
+        {landing && !noKey && (
+          <>
+            <div className="flex items-center justify-between px-2 pt-2">
+              <p className="text-xs text-muted">{t("recs.intro")}</p>
+              <Button onClick={() => setBrowseAll(true)}>{t("recs.browseAll")}</Button>
+            </div>
+            <Recommendations
+              instance={instance}
+              kind={kind}
+              installed={installed}
+              onOpen={setOpen}
+              onInstall={install}
+            />
+          </>
+        )}
+        {source === "all" && !landing && !withCf && keys.data?.curseforge === true && (
+          <p className="px-2 pt-2 text-xs text-muted">{t("browse.cfHidden")}</p>
         )}
         <ul>
           {hits.map((h) => (
-            <li key={h.id} className="flex items-start gap-3 border-b border-line px-2 py-3">
-              <button
-                type="button"
-                onClick={() => setOpen(h)}
-                className="flex min-w-0 flex-1 items-start gap-3 text-left"
-              >
-                <InstanceIcon name={h.title} url={h.iconUrl} size="size-12" />
-                <div className="min-w-0">
-                  <div className="flex items-baseline gap-2">
-                    <span className="truncate font-medium">{h.title}</span>
-                    {h.author && (
-                      <span className="shrink-0 text-xs text-muted">
-                        {t("browse.by", { name: h.author })}
-                      </span>
-                    )}
-                  </div>
-                  <p className="line-clamp-2 text-xs text-muted">{h.description}</p>
-                  <div className="mt-1 flex flex-wrap items-center gap-x-3 gap-y-1 text-[11px] text-muted">
-                    <span className="flex items-center gap-1">
-                      <Download className="size-3" aria-hidden />
-                      {compact.format(h.downloads)}
-                    </span>
-                    {h.follows !== null && (
-                      <span className="flex items-center gap-1">
-                        <Heart className="size-3" aria-hidden />
-                        {compact.format(h.follows)}
-                      </span>
-                    )}
-                    {h.clientOnly && (
-                      <span className="rounded bg-raised px-1.5 py-0.5">{t("library.side.client")}</span>
-                    )}
-                    {h.categories.slice(0, 4).map((c) => (
-                      <span key={c} className="capitalize">
-                        {c.replaceAll("-", " ")}
-                      </span>
-                    ))}
-                  </div>
-                </div>
-              </button>
-              {installed.has(projectKey(h.source, h.id)) ? (
-                <span className="shrink-0 px-3 py-1.5 text-xs text-muted">{t("browse.installed")}</span>
-              ) : (
-                <Button className="shrink-0" onClick={() => install(h)}>
-                  {t("browse.install")}
-                </Button>
-              )}
-            </li>
+            <HitCard
+              key={`${h.source}:${h.id}`}
+              hit={h}
+              alsoOn={h.alsoOn}
+              installed={installed.has(projectKey(h.source, h.id))}
+              onOpen={() => setOpen(h)}
+              onInstall={() => install(h)}
+            />
           ))}
         </ul>
         <div ref={sentinel} className="h-8" />

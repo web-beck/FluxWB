@@ -2,6 +2,7 @@ use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use tauri::State;
 
+use crate::content::Source;
 use crate::db::Db;
 use crate::error::{AppError, AppResult};
 
@@ -43,6 +44,8 @@ pub struct Settings {
     pub auto_check_on_launch: bool,
     /// 0 = no scheduled checks.
     pub auto_check_hours: u32,
+    /// Which card to keep when a project is on both Modrinth and CurseForge.
+    pub prefer_source: Source,
 }
 
 impl Default for Settings {
@@ -53,6 +56,7 @@ impl Default for Settings {
             allowed_channels: vec![Channel::Release],
             auto_check_on_launch: false,
             auto_check_hours: 0,
+            prefer_source: Source::Modrinth,
         }
     }
 }
@@ -64,6 +68,9 @@ impl Settings {
         }
         if self.allowed_channels.is_empty() {
             return Err(AppError::Invalid("Allow at least one release channel".into()));
+        }
+        if self.prefer_source == Source::GitHub {
+            return Err(AppError::Invalid("Prefer Modrinth or CurseForge".into()));
         }
         Ok(())
     }
