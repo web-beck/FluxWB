@@ -4,18 +4,16 @@
 use std::collections::HashMap;
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 
 use rusqlite::Connection;
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Manager, State};
-use tokio::sync::Semaphore;
 
 use crate::content::{self, Item, Kind, Remote, Source};
 use crate::datadir::DataDir;
 use crate::db::{self, Db};
+use crate::downloads::{self, BatchResult, Failure, Fetch};
 use crate::error::{AppError, AppResult};
-use crate::http::{self, Expect};
 use crate::instances::{self, Loader};
 use crate::jobs::Job;
 use crate::settings::{self, Channel};
@@ -203,38 +201,19 @@ pub struct UpdateRequest {
     current_version: String,
 }
 
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct Failure {
-    file_name: String,
-    error: String,
-}
-
-#[derive(Serialize)]
-#[serde(rename_all = "camelCase")]
-pub struct ApplyResult {
-    snapshot_id: Option<i64>,
-    updated: usize,
-    failed: Vec<Failure>,
-}
-
 struct Plan {
     req: UpdateRequest,
     to_version: String,
-    url: String,
-    expect: Expect,
+    fetch: Fetch,
     old: PathBuf,
     new: PathBuf,
-    tmp: PathBuf,
     new_name: String,
 }
 
 fn plan(root: &Path, versions: &HashMap<String, Version>, req: UpdateRequest) -> Result<Plan, Failure> {
-    let fail =
-        |file_name: &str, e: AppError| Failure { file_name: file_name.to_string(), error: e.to_string() };
-    let dir = root.join(req.kind.dir());
-    let old = util::child(&dir, &req.file_name).map_err(|e| fail(&req.file_name, e))?;
-    let checks = || -> AppResult<(String, String, Expect, PathBuf, PathBuf, String)> {
+    let checks = || -> AppResult<(String, Fetch, PathBuf, PathBuf, String)> {
+        let dir = root.join(req.kind.dir());
+        let old = util::child(&dir, &req.file_name)?;
         if !old.is_file() {
             return Err(AppError::Invalid(format!("{} no longer exists", req.file_name)));
         }
@@ -249,16 +228,13 @@ fn plan(root: &Path, versions: &HashMap<String, Version>, req: UpdateRequest) ->
         if new != old && new.exists() {
             return Err(AppError::Invalid(format!("{new_name} is already installed")));
         }
-        let tmp = util::child(&dir, &format!("{}.fluxwb-part", f.filename))?;
-        let expect =
-            Expect { sha1: Some(f.hashes.sha1.clone()), sha512: Some(f.hashes.sha512.clone()), sha256: None };
-        Ok((v.version_number.clone(), f.url.clone(), expect, new, tmp, new_name))
+        Ok((v.version_number.clone(), Fetch::modrinth(&req.title, &dir, f)?, old, new, new_name))
     };
     match checks() {
-        Ok((to_version, url, expect, new, tmp, new_name)) => {
-            Ok(Plan { req, to_version, url, expect, old, new, tmp, new_name })
+        Ok((to_version, fetch, old, new, new_name)) => {
+            Ok(Plan { req, to_version, fetch, old, new, new_name })
         }
-        Err(e) => Err(fail(&req.file_name, e)),
+        Err(e) => Err(Failure { file_name: req.file_name, error: e.to_string() }),
     }
 }
 
@@ -268,7 +244,7 @@ pub async fn apply_updates(
     instance_id: i64,
     job_id: String,
     updates: Vec<UpdateRequest>,
-) -> AppResult<ApplyResult> {
+) -> AppResult<BatchResult> {
     let job = Job::start(&app, job_id);
     let (root, concurrency) = db::with(&app, |c| {
         AppResult::Ok((instances::path_of(c, instance_id)?, settings::load(c)?.download_concurrency))
@@ -288,77 +264,54 @@ pub async fn apply_updates(
     }
 
     // Download everything first; nothing in the instance changes until a file is verified.
-    let sem = Arc::new(Semaphore::new(concurrency.into()));
-    let handles: Vec<_> = plans
-        .iter()
-        .map(|p| {
-            let (sem, job, url, tmp, expect) =
-                (sem.clone(), job.clone(), p.url.clone(), p.tmp.clone(), p.expect.clone());
-            tauri::async_runtime::spawn(async move {
-                let _permit = sem.acquire_owned().await;
-                http::download(&url, &tmp, &expect, || job.cancelled()).await
-            })
-        })
-        .collect();
-    let total = plans.len();
-    let mut ready = Vec::new();
-    for (n, (p, h)) in plans.into_iter().zip(handles).enumerate() {
-        job.progress(n, total, &p.req.title);
-        match h.await.map_err(|e| AppError::Invalid(e.to_string())).and_then(|r| r) {
-            Ok(()) => ready.push(p),
-            Err(e) => failed.push(Failure { file_name: p.req.file_name.clone(), error: e.to_string() }),
-        }
-    }
-    if job.cancelled() {
-        for p in &ready {
-            let _ = fs::remove_file(&p.tmp);
-        }
-        return Err(AppError::Cancelled);
-    }
-    job.progress(total, total, "");
-
+    let (fetches, plans): (Vec<Fetch>, Vec<_>) =
+        plans.into_iter().map(|p| (p.fetch, (p.req, p.to_version, p.old, p.new, p.new_name))).unzip();
+    let results = downloads::fetch_all(&job, concurrency, &fetches).await?;
     // Minecraft may have started while downloading.
     if let Err(e) = util::ensure_minecraft_closed(&root) {
-        for p in &ready {
-            let _ = fs::remove_file(&p.tmp);
-        }
+        downloads::discard(&fetches, &results);
         return Err(e);
     }
+
     let data = app.state::<DataDir>();
     let mut rec = db::with(&app, |c| Recorder::start(c, &data, instance_id, "update"))?;
-    let mut updated = 0;
-    for p in ready {
-        let dir = p.req.kind.dir();
-        let old_rel = format!("{dir}/{}", p.req.file_name);
+    let mut done = 0;
+    for ((fetch, result), (req, to_version, old, new, new_name)) in fetches.iter().zip(results).zip(plans) {
+        if let Err(e) = result {
+            failed.push(Failure { file_name: req.file_name, error: e.to_string() });
+            continue;
+        }
+        let dir = req.kind.dir();
+        let old_rel = format!("{dir}/{}", req.file_name);
         if let Err(e) =
-            rec.save(&root, &old_rel).and_then(|_| fs::rename(&p.tmp, &p.new).map_err(AppError::from))
+            rec.save(&root, &old_rel).and_then(|_| fs::rename(&fetch.tmp, &new).map_err(AppError::from))
         {
-            let _ = fs::remove_file(&p.tmp);
-            failed.push(Failure { file_name: p.req.file_name, error: e.to_string() });
+            let _ = fs::remove_file(&fetch.tmp);
+            failed.push(Failure { file_name: req.file_name, error: e.to_string() });
             continue;
         }
         let entry = Entry {
-            title: p.req.title,
+            title: req.title,
             old: Some(old_rel),
-            new: Some(format!("{dir}/{}", p.new_name)),
-            from_version: Some(p.req.current_version),
-            to_version: Some(p.to_version),
+            new: Some(format!("{dir}/{new_name}")),
+            from_version: Some(req.current_version),
+            to_version: Some(to_version),
             rolled_back: false,
         };
         db::with(&app, |c| rec.record(c, entry))?;
         // Only now that the new file is in place does the old one go (it's in the snapshot).
-        if p.new != p.old
-            && let Err(e) = fs::remove_file(&p.old)
+        if new != old
+            && let Err(e) = fs::remove_file(&old)
         {
             failed.push(Failure {
-                file_name: p.req.file_name,
+                file_name: req.file_name,
                 error: format!("Couldn't remove the old file: {e}"),
             });
         }
-        updated += 1;
+        done += 1;
     }
     let snapshot_id = db::with(&app, |c| rec.finish(c))?;
-    Ok(ApplyResult { snapshot_id, updated, failed })
+    Ok(BatchResult { snapshot_id, done, failed })
 }
 
 #[derive(Serialize)]

@@ -162,9 +162,9 @@ export interface UpdateRequest {
   currentVersion: string;
 }
 
-export interface ApplyResult {
+export interface BatchResult {
   snapshotId: number | null;
-  updated: number;
+  done: number;
   failed: { fileName: string; error: string }[];
 }
 
@@ -182,7 +182,7 @@ export interface Snapshot {
   id: number;
   instanceId: number;
   createdAt: number;
-  label: "update";
+  label: "update" | "install";
   entries: SnapshotEntry[];
 }
 
@@ -197,6 +197,113 @@ export interface UpgradeRow {
   targetType: Channel | null;
 }
 
+// Raw Modrinth objects keep Modrinth's snake_case field names.
+export interface SearchHit {
+  project_id: string;
+  slug: string;
+  title: string;
+  description: string;
+  author: string;
+  icon_url: string | null;
+  downloads: number;
+  follows: number;
+  categories: string[];
+  client_side: string;
+  server_side: string;
+  project_type: string;
+  date_modified: string;
+}
+
+export interface SearchResults {
+  hits: SearchHit[];
+  offset: number;
+  limit: number;
+  total_hits: number;
+}
+
+export interface ModrinthProject {
+  id: string;
+  slug: string;
+  title: string;
+  description: string;
+  icon_url: string | null;
+  client_side: string;
+  server_side: string;
+  project_type: string;
+  categories: string[];
+  downloads: number;
+  follows: number;
+  updated: string;
+  /** Markdown with embedded HTML, written by the author. Render only through <Markdown>. */
+  body: string;
+  gallery: { url: string; title: string | null }[];
+  game_versions: string[];
+  loaders: string[];
+}
+
+export interface ModrinthVersion {
+  id: string;
+  project_id: string;
+  name: string;
+  version_number: string;
+  version_type: Channel;
+  date_published: string;
+  changelog: string | null;
+  game_versions: string[];
+  loaders: string[];
+  files: { url: string; filename: string; primary: boolean; size: number }[];
+  dependencies: {
+    version_id: string | null;
+    project_id: string | null;
+    file_name: string | null;
+    dependency_type: "required" | "optional" | "incompatible" | "embedded";
+  }[];
+}
+
+export interface CategoryTag {
+  name: string;
+  project_type: string;
+  header: string;
+}
+
+export type Env = "any" | "clientOnly" | "serverOnly";
+export const SORTS = ["relevance", "downloads", "follows", "newest", "updated"] as const;
+export type Sort = (typeof SORTS)[number];
+
+export interface SearchFilters {
+  query: string;
+  kind: ContentKind;
+  mcVersion: string | null;
+  loader: Loader | null;
+  categories: string[];
+  env: Env;
+  sort: Sort;
+  offset: number;
+}
+
+export interface InstallRoot {
+  projectId: string;
+  versionId: string | null;
+}
+
+export interface PlannedInstall {
+  projectId: string;
+  title: string;
+  iconUrl: string | null;
+  kind: ContentKind;
+  versionId: string;
+  versionNumber: string;
+  versionType: Channel;
+  fileName: string;
+  requiredBy: string | null;
+}
+
+export interface InstallPlan {
+  installs: PlannedInstall[];
+  optional: { projectId: string; title: string; iconUrl: string | null; wantedBy: string }[];
+  warnings: string[];
+}
+
 export const api = {
   listContent: (instanceId: number, jobId: string, refresh: boolean) =>
     invoke<ContentList>("list_content", { instanceId, jobId, refresh }),
@@ -209,7 +316,7 @@ export const api = {
   checkUpdates: (instanceId: number, jobId: string) =>
     invoke<UpdateCheck>("check_updates", { instanceId, jobId }),
   applyUpdates: (instanceId: number, jobId: string, updates: UpdateRequest[]) =>
-    invoke<ApplyResult>("apply_updates", { instanceId, jobId, updates }),
+    invoke<BatchResult>("apply_updates", { instanceId, jobId, updates }),
   setContentPref: (instanceId: number, projectId: string, pref: ContentPref) =>
     invoke<null>("set_content_pref", { instanceId, projectId, pref }),
   /** Dry run; changes nothing. */
@@ -220,6 +327,21 @@ export const api = {
   /** Rolls back one entry, or the whole snapshot when `index` is null. */
   rollbackSnapshot: (id: number, index: number | null) => invoke<null>("rollback_snapshot", { id, index }),
   deleteSnapshot: (id: number) => invoke<null>("delete_snapshot", { id }),
+  searchProjects: (filters: SearchFilters) => invoke<SearchResults>("search_projects", { filters }),
+  getProject: (id: string) => invoke<ModrinthProject>("get_project", { id }),
+  getProjects: (ids: string[]) => invoke<ModrinthProject[]>("get_projects", { ids }),
+  listCategories: (kind: ContentKind) => invoke<CategoryTag[]>("list_categories", { kind }),
+  /** Newest first; null version and loader list every version. */
+  listProjectVersions: (
+    projectId: string,
+    kind: ContentKind,
+    mcVersion: string | null,
+    loader: Loader | null,
+  ) => invoke<ModrinthVersion[]>("list_project_versions", { projectId, kind, mcVersion, loader }),
+  installPlan: (instanceId: number, jobId: string, roots: InstallRoot[]) =>
+    invoke<InstallPlan>("install_plan", { instanceId, jobId, roots }),
+  installVersions: (instanceId: number, jobId: string, versionIds: string[]) =>
+    invoke<BatchResult>("install_versions", { instanceId, jobId, versionIds }),
   listInstances: () => invoke<Instance[]>("list_instances"),
   scanInstances: () => invoke<FoundInstance[]>("scan_instances"),
   addInstance: (path: string) => invoke<Instance>("add_instance", { path }),

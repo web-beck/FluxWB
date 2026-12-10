@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ChevronDown, ChevronRight, Pin, PinOff, RefreshCw } from "lucide-react";
 import {
   api,
-  type ApplyResult,
+  type BatchResult,
   type Channel,
   type Instance,
   type Update,
@@ -15,6 +15,7 @@ import { checkAll, updatesQuery, useUpdates } from "../hooks/useUpdates";
 import { useInstances } from "../hooks/useInstances";
 import { useUi } from "../store";
 import { Modal } from "../components/Modal";
+import { Markdown } from "../components/Markdown";
 import { Button, ErrorText, IconButton, InstanceIcon, Progress, inputClass } from "../components/ui";
 
 const CHANNELS: Channel[] = ["release", "beta", "alpha"];
@@ -28,7 +29,7 @@ export function UpdatesView({ instance }: { instance: Instance }) {
   const progress = useJobProgress(applyJob ?? checkJob);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [open, setOpen] = useState<string | null>(null);
-  const [result, setResult] = useState<ApplyResult | null>(null);
+  const [result, setResult] = useState<BatchResult | null>(null);
   const [upgrading, setUpgrading] = useState(false);
 
   const updates = useMemo(() => query.data?.updates ?? [], [query.data]);
@@ -130,7 +131,7 @@ export function UpdatesView({ instance }: { instance: Instance }) {
       )}
       {result && (
         <div className="border-b border-line bg-raised px-6 py-2 text-xs">
-          <span>{t("updates.done", { n: result.updated })} </span>
+          <span>{t("updates.done", { n: result.done })} </span>
           {result.snapshotId !== null && (
             <button type="button" className="text-accent hover:underline" onClick={() => setView("history")}>
               {t("updates.undoHint")}
@@ -269,10 +270,9 @@ function UpdateRow({
         </Button>
       </div>
       {open && (
-        // Changelogs are author-written markdown; shown as plain text so nothing in them runs.
-        <pre className="mt-2 ml-20 max-h-64 overflow-y-auto rounded-md bg-surface p-3 font-sans text-xs whitespace-pre-wrap text-muted">
-          {u.changelog?.trim() || t("updates.noChangelog")}
-        </pre>
+        <div className="mt-2 ml-20 max-h-64 overflow-y-auto rounded-md bg-surface p-3 text-xs">
+          {u.changelog?.trim() ? <Markdown source={u.changelog} /> : t("updates.noChangelog")}
+        </div>
       )}
     </li>
   );

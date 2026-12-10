@@ -1,5 +1,3 @@
-#![allow(dead_code)] // shortcut: endpoints for milestones 4-5 land before their callers; remove once used.
-
 //! Modrinth API v2 client (https://docs.modrinth.com/api/).
 
 use std::collections::HashMap;
@@ -248,4 +246,16 @@ pub async fn search(
         ("limit", limit.to_string()),
     ];
     json(CLIENT.get(format!("{API}/search")).query(&q)).await
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct CategoryTag {
+    pub name: String,
+    pub project_type: String,
+    /// categories | features | resolutions | performance impact
+    pub header: String,
+}
+
+pub async fn categories() -> AppResult<Vec<CategoryTag>> {
+    json(CLIENT.get(format!("{API}/tag/category"))).await
 }

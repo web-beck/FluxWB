@@ -1,6 +1,8 @@
+mod browse;
 mod content;
 mod datadir;
 mod db;
+mod downloads;
 mod error;
 mod http;
 mod instances;
@@ -57,6 +59,13 @@ pub fn run() {
             updates::set_content_pref,
             updates::upgrade_preview,
             updates::list_game_versions,
+            browse::search_projects,
+            browse::get_project,
+            browse::get_projects,
+            browse::list_categories,
+            browse::list_project_versions,
+            browse::install_plan,
+            browse::install_versions,
             snapshots::list_snapshots,
             snapshots::rollback_snapshot,
             snapshots::delete_snapshot,

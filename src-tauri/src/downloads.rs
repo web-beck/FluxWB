@@ -1,0 +1,91 @@
+//! Parallel, verified downloads into temp files next to where they'll be installed, so
+//! the final step is a rename on the same disk.
+
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
+
+use serde::Serialize;
+use tokio::sync::Semaphore;
+
+use crate::error::{AppError, AppResult};
+use crate::http::{self, Expect};
+use crate::jobs::Job;
+use crate::sources::modrinth::VersionFile;
+use crate::util;
+
+pub struct Fetch {
+    pub label: String,
+    pub url: String,
+    pub expect: Expect,
+    pub tmp: PathBuf,
+}
+
+impl Fetch {
+    /// A Modrinth file, downloaded to `<dir>/<file name>.fluxwb-part`.
+    pub fn modrinth(label: &str, dir: &Path, f: &VersionFile) -> AppResult<Self> {
+        Ok(Self {
+            label: label.to_string(),
+            url: f.url.clone(),
+            expect: Expect {
+                sha1: Some(f.hashes.sha1.clone()),
+                sha512: Some(f.hashes.sha512.clone()),
+                sha256: None,
+            },
+            tmp: util::child(dir, &format!("{}.fluxwb-part", f.filename))?,
+        })
+    }
+}
+
+/// Downloads everything, `concurrency` at a time. Returns each item's result in order.
+/// If the job is cancelled, removes what was downloaded and returns `Cancelled`.
+pub async fn fetch_all(job: &Job, concurrency: u8, items: &[Fetch]) -> AppResult<Vec<AppResult<()>>> {
+    let sem = Arc::new(Semaphore::new(concurrency.max(1).into()));
+    let handles: Vec<_> = items
+        .iter()
+        .map(|f| {
+            let (sem, job, url, tmp, expect) =
+                (sem.clone(), job.clone(), f.url.clone(), f.tmp.clone(), f.expect.clone());
+            tauri::async_runtime::spawn(async move {
+                let _permit = sem.acquire_owned().await;
+                http::download(&url, &tmp, &expect, || job.cancelled()).await
+            })
+        })
+        .collect();
+    let mut out = Vec::with_capacity(items.len());
+    for (n, (f, h)) in items.iter().zip(handles).enumerate() {
+        job.progress(n, items.len(), &f.label);
+        out.push(h.await.map_err(|e| AppError::Invalid(e.to_string())).and_then(|r| r));
+    }
+    if job.cancelled() {
+        discard(items, &out);
+        return Err(AppError::Cancelled);
+    }
+    job.progress(items.len(), items.len(), "");
+    Ok(out)
+}
+
+/// Removes the temp files of downloads that succeeded.
+pub fn discard(items: &[Fetch], results: &[AppResult<()>]) {
+    for (f, r) in items.iter().zip(results) {
+        if r.is_ok() {
+            let _ = fs::remove_file(&f.tmp);
+        }
+    }
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Failure {
+    pub file_name: String,
+    pub error: String,
+}
+
+/// Outcome of a batch that changed files in an instance.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct BatchResult {
+    pub snapshot_id: Option<i64>,
+    pub done: usize,
+    pub failed: Vec<Failure>,
+}

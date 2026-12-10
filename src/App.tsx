@@ -12,10 +12,10 @@ import { Placeholder } from "./views/Placeholder";
 import { LibraryView } from "./views/LibraryView";
 import { UpdatesView } from "./views/UpdatesView";
 import { HistoryView } from "./views/HistoryView";
+import { BrowseView } from "./views/BrowseView";
 import { useAutoCheck } from "./hooks/useUpdates";
 
-const MILESTONE: Record<Exclude<View, "settings" | "library" | "updates" | "history">, number> = {
-  browse: 5,
+const MILESTONE: Record<Exclude<View, "settings" | "library" | "updates" | "history" | "browse">, number> = {
   sync: 9,
   logs: 10,
 };
@@ -38,6 +38,7 @@ export default function App() {
   else if (!instance) content = <Hint text={t("library.pick")} />;
   else if (view === "library") content = <LibraryView key={instance.id} instance={instance} />;
   else if (view === "updates") content = <UpdatesView key={instance.id} instance={instance} />;
+  else if (view === "browse") content = <BrowseView key={instance.id} instance={instance} />;
   else if (view === "history") content = <HistoryView key={instance.id} instance={instance} />;
   else content = <Placeholder view={view} milestone={MILESTONE[view]} />;
 
