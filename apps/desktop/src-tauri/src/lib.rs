@@ -131,6 +131,7 @@ pub fn run() {
             logs::get_logs,
             logs::debug_info,
             launch::launch_instance,
+            launch::launch_demo,
             launch::stop_instance,
             launch::running_instances,
             jobs::cancel_job,

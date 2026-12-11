@@ -549,6 +549,8 @@ export const api = {
   /** Downloads what's missing, then starts the game with the active account. */
   launchInstance: (instanceId: number, jobId: string) =>
     invoke<null>("launch_instance", { instanceId, jobId }),
+  /** Development builds only: Minecraft's demo mode with no account, to test launching. */
+  launchDemo: (instanceId: number, jobId: string) => invoke<null>("launch_demo", { instanceId, jobId }),
   stopInstance: (instanceId: number) => invoke<null>("stop_instance", { instanceId }),
   runningInstances: () => invoke<number[]>("running_instances"),
   listAccounts: () => invoke<Account[]>("list_accounts"),

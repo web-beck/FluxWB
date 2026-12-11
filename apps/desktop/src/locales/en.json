@@ -400,5 +400,7 @@
   "console.follow": "Follow output",
   "console.copy": "Copy all",
   "console.copied": "Copied",
-  "console.empty": "Press Play to start the game. Its output appears here."
+  "console.empty": "Press Play to start the game. Its output appears here.",
+  "play.demo": "Demo test",
+  "play.demo.hint": "Development builds only: start Minecraft's demo mode with no account, to test launching."
 }

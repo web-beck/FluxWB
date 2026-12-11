@@ -356,10 +356,16 @@ struct GameState {
     exit_code: Option<i32>,
 }
 
-fn pipe(app: &AppHandle, instance_id: i64, stream: impl Read + Send + 'static, stderr: bool) {
+/// Old versions print the session ("token:<access token>:<uuid>"); it never reaches the UI.
+fn redact(line: String, secret: &str) -> String {
+    if secret.len() >= 8 && line.contains(secret) { line.replace(secret, "[hidden]") } else { line }
+}
+
+fn pipe(app: &AppHandle, instance_id: i64, stream: impl Read + Send + 'static, stderr: bool, secret: String) {
     let app = app.clone();
     std::thread::spawn(move || {
         for line in BufReader::new(stream).lines().map_while(Result::ok) {
+            let line = redact(line, &secret);
             let _ = app.emit("game-log", GameLine { instance_id, line, stderr });
         }
     });
@@ -369,6 +375,20 @@ fn pipe(app: &AppHandle, instance_id: i64, stream: impl Read + Send + 'static, s
 /// for now: loaders come with managed instances (launcher milestone 4).
 #[tauri::command]
 pub async fn launch_instance(app: AppHandle, instance_id: i64, job_id: String) -> AppResult<()> {
+    launch(app, instance_id, job_id, false).await
+}
+
+/// Development builds only: starts the game in Minecraft's own demo mode with no account,
+/// to test launching before Mojang approves the app for real sign-in. Refused in releases.
+#[tauri::command]
+pub async fn launch_demo(app: AppHandle, instance_id: i64, job_id: String) -> AppResult<()> {
+    if !cfg!(debug_assertions) {
+        return Err(AppError::Invalid("Demo test launches are only in development builds".into()));
+    }
+    launch(app, instance_id, job_id, true).await
+}
+
+async fn launch(app: AppHandle, instance_id: i64, job_id: String, demo: bool) -> AppResult<()> {
     if RUNNING.lock().unwrap().contains_key(&instance_id) {
         return Err(AppError::Invalid("This instance is already running".into()));
     }
@@ -389,16 +409,26 @@ pub async fn launch_instance(app: AppHandle, instance_id: i64, job_id: String) -
     // Files first: they download without an account, and the token is freshest last.
     let (java, mut vars) = prepare(&app, &job, &v, &game_dir).await?;
     job.check()?;
-    let (uuid, name) = db::with(&app, accounts::active_profile)?.ok_or_else(|| {
-        AppError::Invalid("Game files are ready. Sign in with a Microsoft account to play.".into())
-    })?;
-    let token = accounts::access_token(&app, &uuid, false).await?;
+    let (uuid, name, token) = if demo {
+        // No account at all: a placeholder player in the game's demo mode, which can't play online.
+        ("00000000000000000000000000000000".to_string(), "Player".to_string(), "demo".to_string())
+    } else {
+        let (uuid, name) = db::with(&app, accounts::active_profile)?.ok_or_else(|| {
+            AppError::Invalid("Game files are ready. Sign in with a Microsoft account to play.".into())
+        })?;
+        let token = accounts::access_token(&app, &uuid, false).await?;
+        (uuid, name, token)
+    };
     vars.insert("auth_session", format!("token:{token}:{uuid}"));
+    let secret = token.clone();
     vars.insert("auth_access_token", token);
     vars.insert("auth_player_name", name);
     vars.insert("auth_uuid", uuid);
     let extra: Vec<String> = DEFAULT_JVM.iter().map(|s| s.to_string()).collect();
-    let args = meta::command_line(&v, Platform::current(), &vars, &extra);
+    let mut args = meta::command_line(&v, Platform::current(), &vars, &extra);
+    if demo {
+        args.push("--demo".into());
+    }
 
     let mut cmd = Command::new(&java);
     cmd.args(&args).current_dir(&game_dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
@@ -409,10 +439,10 @@ pub async fn launch_instance(app: AppHandle, instance_id: i64, job_id: String) -
     }
     let mut child = cmd.spawn().map_err(|e| AppError::Invalid(format!("Couldn't start Java: {e}")))?;
     if let Some(out) = child.stdout.take() {
-        pipe(&app, instance_id, out, false);
+        pipe(&app, instance_id, out, false, secret.clone());
     }
     if let Some(err) = child.stderr.take() {
-        pipe(&app, instance_id, err, true);
+        pipe(&app, instance_id, err, true, secret.clone());
     }
     RUNNING.lock().unwrap().insert(instance_id, child);
     // Never log the command line: it carries the access token.
@@ -454,6 +484,15 @@ pub fn running_instances() -> Vec<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_access_token_never_reaches_the_console() {
+        let token = "eyJhbGciOiJIUzI1NiJ9.secret-part";
+        let line = format!("[Client thread/INFO]: (Session ID is token:{token}:0123)");
+        assert_eq!(redact(line, token), "[Client thread/INFO]: (Session ID is token:[hidden]:0123)");
+        // Too short to be a real token (e.g. the demo placeholder): left alone.
+        assert_eq!(redact("demo mode".into(), "demo"), "demo mode");
+    }
 
     #[test]
     fn natives_are_flattened_and_meta_inf_skipped() {

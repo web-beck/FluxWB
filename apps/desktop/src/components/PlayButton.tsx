@@ -15,11 +15,11 @@ export function PlayButton({ instance }: { instance: Instance }) {
   const [jobId, setJobId] = useState<string | null>(null);
   const progress = useJobProgress(jobId);
   const play = useMutation({
-    mutationFn: async () => {
+    mutationFn: async (demo: boolean) => {
       const id = crypto.randomUUID();
       setJobId(id);
       try {
-        await api.launchInstance(instance.id, id);
+        await (demo ? api.launchDemo : api.launchInstance)(instance.id, id);
       } finally {
         setJobId(null);
       }
@@ -50,10 +50,17 @@ export function PlayButton({ instance }: { instance: Instance }) {
           </Button>
         </>
       ) : (
-        <Button variant="primary" className="shrink-0" onClick={() => play.mutate()}>
-          <Play className="mr-1.5 inline size-3.5" aria-hidden />
-          {t("play.play")}
-        </Button>
+        <>
+          <Button variant="primary" className="shrink-0" onClick={() => play.mutate(false)}>
+            <Play className="mr-1.5 inline size-3.5" aria-hidden />
+            {t("play.play")}
+          </Button>
+          {import.meta.env.DEV && (
+            <Button className="shrink-0" title={t("play.demo.hint")} onClick={() => play.mutate(true)}>
+              {t("play.demo")}
+            </Button>
+          )}
+        </>
       )}
       {error && (
         <span className="max-w-72 truncate text-xs text-danger" title={error}>
