@@ -314,13 +314,98 @@ pub fn delete_skin(db: State<Db>, id: i64) -> AppResult<()> {
     Ok(())
 }
 
+/// A PNG from a `data:image/png;base64,` URL made by the app's canvas.
+fn png_from_data_url(data_url: &str) -> AppResult<Vec<u8>> {
+    let b64 = data_url
+        .strip_prefix("data:image/png;base64,")
+        .ok_or_else(|| AppError::Invalid("Only PNG images can be saved".into()))?;
+    if b64.len() > MAX_BYTES * 4 / 3 + 4 {
+        return Err(AppError::Invalid("That image is too big".into()));
+    }
+    STANDARD.decode(b64).map_err(|_| AppError::Invalid("That image is damaged".into()))
+}
+
+/// Saves the pixel editor's work: over a library skin when `id` is given, else as a new one.
+fn save_edit(conn: &Connection, id: Option<i64>, name: &str, model: Model, png: &[u8]) -> AppResult<Skin> {
+    let png = normalize(png)?;
+    let Some(id) = id else {
+        return save(conn, name, model, &png, "library");
+    };
+    let sha1 = util::hex(&Sha1::digest(&png));
+    let twin: Option<String> = conn
+        .query_row(
+            "SELECT name FROM skins WHERE kind = 'library' AND sha1 = ?1 AND id != ?2",
+            (&sha1, id),
+            |r| r.get(0),
+        )
+        .optional()?;
+    if let Some(twin) = twin {
+        return Err(AppError::Invalid(format!("This is the same image as \"{twin}\" in your library")));
+    }
+    let changed = conn.execute(
+        "UPDATE skins SET png = ?1, sha1 = ?2, model = ?3 WHERE id = ?4 AND kind = 'library'",
+        (&png, &sha1, model.as_str(), id),
+    )?;
+    if changed == 0 {
+        return Err(AppError::Invalid("That skin is no longer in the library".into()));
+    }
+    get(conn, id)
+}
+
+#[tauri::command]
+pub fn save_skin_edit(
+    db: State<Db>,
+    id: Option<i64>,
+    name: String,
+    model: Model,
+    data_url: String,
+) -> AppResult<Skin> {
+    save_edit(&db.0.lock().unwrap(), id, &name, model, &png_from_data_url(&data_url)?)
+}
+
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+pub struct Palette {
+    name: String,
+    colors: Vec<String>,
+}
+
+const PALETTES_KEY: &str = "skin_palettes";
+
+/// The pixel editor's saved palettes.
+#[tauri::command]
+pub fn skin_palettes(db: State<Db>) -> AppResult<Vec<Palette>> {
+    let raw: Option<String> =
+        db.0.lock()
+            .unwrap()
+            .query_row("SELECT value FROM kv WHERE key = ?1", [PALETTES_KEY], |r| r.get(0))
+            .optional()?;
+    Ok(raw.and_then(|s| serde_json::from_str(&s).ok()).unwrap_or_default())
+}
+
+#[tauri::command]
+pub fn save_skin_palettes(db: State<Db>, palettes: Vec<Palette>) -> AppResult<Vec<Palette>> {
+    if palettes.len() > 50
+        || palettes
+            .iter()
+            .any(|p| p.colors.len() > 64 || !p.colors.iter().all(|c| crate::settings::is_hex_color(c)))
+    {
+        return Err(AppError::Invalid("Palettes hold up to 64 #rrggbb colors, and up to 50 palettes".into()));
+    }
+    let palettes: Vec<Palette> = palettes
+        .into_iter()
+        .map(|p| Palette { name: p.name.trim().chars().take(32).collect(), colors: p.colors })
+        .collect();
+    db.0.lock().unwrap().execute(
+        "INSERT INTO kv (key, value) VALUES (?1, ?2) ON CONFLICT(key) DO UPDATE SET value = excluded.value",
+        (PALETTES_KEY, serde_json::to_string(&palettes)?),
+    )?;
+    Ok(palettes)
+}
+
 /// Saves a render from the viewer to a path the user picked in a save dialog.
 #[tauri::command]
 pub fn save_render(path: String, data_url: String) -> AppResult<()> {
-    let b64 = data_url
-        .strip_prefix("data:image/png;base64,")
-        .ok_or_else(|| AppError::Invalid("Only PNG renders can be saved".into()))?;
-    let bytes = STANDARD.decode(b64).map_err(|_| AppError::Invalid("That render is damaged".into()))?;
+    let bytes = png_from_data_url(&data_url)?;
     let path = std::path::PathBuf::from(path);
     if path.extension().is_none_or(|e| !e.eq_ignore_ascii_case("png")) {
         return Err(AppError::Invalid("Save renders as .png files".into()));
@@ -501,6 +586,30 @@ mod tests {
         let h = save(&conn, "Steve", Model::Classic, &png, "history").unwrap();
         assert_ne!(a.id, h.id);
         assert!(a.data_url.starts_with("data:image/png;base64,"));
+    }
+
+    #[test]
+    fn editor_saves_over_library_skins_or_as_new() {
+        let conn = crate::db::memory();
+        let png = normalize(&image(64, 64, 255)).unwrap();
+        let a = save(&conn, "A", Model::Classic, &png, "library").unwrap();
+        // Change one face pixel and save over A.
+        let (_, _, mut px) = decode(&png).unwrap();
+        px[(8 * 64 + 8) * 4] = 200;
+        let edited = encode(&px).unwrap();
+        let a2 = save_edit(&conn, Some(a.id), "ignored", Model::Slim, &edited).unwrap();
+        assert_eq!((a2.id, a2.model, a2.name.as_str()), (a.id, Model::Slim, "A"));
+        assert_ne!(a2.data_url, a.data_url);
+        // Saving the original as new gives a second skin; saving A to match it is refused.
+        let b = save_edit(&conn, None, "B", Model::Classic, &png).unwrap();
+        assert_ne!(b.id, a.id);
+        assert!(
+            save_edit(&conn, Some(a.id), "", Model::Classic, &png).unwrap_err().to_string().contains("\"B\"")
+        );
+        // History entries are never overwritten.
+        let h = save(&conn, "H", Model::Classic, &edited, "history").unwrap();
+        assert!(save_edit(&conn, Some(h.id), "", Model::Classic, &png).is_err());
+        assert!(png_from_data_url("data:image/jpeg;base64,AAAA").is_err());
     }
 
     #[test]

@@ -8,6 +8,8 @@ import { t, type MessageKey } from "../lib/i18n";
 import { useAccounts } from "../components/Accounts";
 import { Modal } from "../components/Modal";
 import { Button, ErrorText, inputClass } from "../components/ui";
+import { SkinEditor, decodeSkin, type EditorStart } from "../components/SkinEditor";
+import { template } from "../lib/skinmap";
 
 const ANIMATIONS: { id: string; label: MessageKey; make: () => skinview3d.PlayerAnimation | null }[] = [
   { id: "idle", label: "skins.anim.idle", make: () => new skinview3d.IdleAnimation() },
@@ -54,6 +56,7 @@ export function SkinsView() {
   const [selectedId, setSelectedId] = useState<number | null>(null);
   const [adding, setAdding] = useState<"url" | "player" | null>(null);
   const [message, setMessage] = useState<string | null>(null);
+  const [editing, setEditing] = useState<EditorStart | null>(null);
 
   const all = useMemo(() => skins.data ?? [], [skins.data]);
   const shown = all.filter((s) => s.kind === list);
@@ -116,7 +119,35 @@ export function SkinsView() {
       refresh();
     },
   });
-  const error = [skins.error, importFile.error, apply.error, reset.error, remove.error].find(Boolean);
+  const edit = useMutation({
+    mutationFn: async (s: SkinEntry | null): Promise<EditorStart> =>
+      s
+        ? // History entries are saved back as new library skins.
+          {
+            id: s.kind === "library" ? s.id : null,
+            name: s.name,
+            model: s.model,
+            pixels: await decodeSkin(s.dataUrl),
+          }
+        : { id: null, name: t("editor.newName"), model: "classic", pixels: template("blank", "classic") },
+    onSuccess: setEditing,
+  });
+  const error = [skins.error, importFile.error, apply.error, reset.error, remove.error, edit.error].find(
+    Boolean,
+  );
+
+  if (editing)
+    return (
+      <SkinEditor
+        start={editing}
+        onClose={() => setEditing(null)}
+        onSaved={(s) => {
+          refresh();
+          setList("library");
+          setSelectedId(s.id);
+        }}
+      />
+    );
 
   return (
     <div className="flex h-full">
@@ -143,6 +174,9 @@ export function SkinsView() {
               {t("skins.add.player")}
             </Button>
           </div>
+          <Button className="w-full" onClick={() => edit.mutate(null)}>
+            {t("editor.new")}
+          </Button>
           <div role="tablist" className="flex gap-1">
             {(["library", "history"] as const).map((k) => (
               <button
@@ -205,6 +239,7 @@ export function SkinsView() {
             account={account?.name ?? null}
             applying={apply.isPending}
             onApply={() => apply.mutate(selected)}
+            onEdit={() => edit.mutate(selected)}
             onDelete={() => remove.mutate(selected)}
           />
         )}
@@ -369,6 +404,7 @@ function SkinDetails({
   applying,
   onApply,
   onDelete,
+  onEdit,
   onChanged,
 }: {
   skin: SkinEntry;
@@ -376,6 +412,7 @@ function SkinDetails({
   applying: boolean;
   onApply: () => void;
   onDelete: () => void;
+  onEdit: () => void;
   onChanged: () => void;
 }) {
   const [name, setName] = useState(skin.name);
@@ -432,6 +469,7 @@ function SkinDetails({
         <Button variant="primary" className="flex-1" disabled={!account || applying} onClick={onApply}>
           {account ? t("skins.apply", { name: account }) : t("skins.apply.signin")}
         </Button>
+        <Button onClick={onEdit}>{t("editor.edit")}</Button>
         <Button variant="danger" onClick={onDelete}>
           {t("skins.delete")}
         </Button>

@@ -57,7 +57,7 @@ pub struct Settings {
 /// The theme colors that can be overridden; each is the CSS variable `--<key>`.
 pub const COLOR_KEYS: [&str; 8] = ["bg", "surface", "raised", "line", "fg", "muted", "accent", "danger"];
 
-fn is_hex_color(s: &str) -> bool {
+pub fn is_hex_color(s: &str) -> bool {
     s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit())
 }
 

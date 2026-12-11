@@ -379,6 +379,10 @@ export interface CloudSession {
 }
 
 export type SkinModel = "classic" | "slim";
+export interface SkinPalette {
+  name: string;
+  colors: string[];
+}
 
 /** A skin in the Skin Studio library (or history of applied skins). */
 export interface SkinEntry {
@@ -601,6 +605,11 @@ export const api = {
   /** null hides the cape. */
   setCape: (id: string | null) => invoke<Cape[]>("set_cape", { id }),
   saveRender: (path: string, dataUrl: string) => invoke<null>("save_render", { path, dataUrl }),
+  /** Saves the pixel editor's image over library skin `id`, or as a new skin when id is null. */
+  saveSkinEdit: (id: number | null, name: string, model: SkinModel, dataUrl: string) =>
+    invoke<SkinEntry>("save_skin_edit", { id, name, model, dataUrl }),
+  skinPalettes: () => invoke<SkinPalette[]>("skin_palettes"),
+  saveSkinPalettes: (palettes: SkinPalette[]) => invoke<SkinPalette[]>("save_skin_palettes", { palettes }),
   listAccounts: () => invoke<Account[]>("list_accounts"),
   /** Emits `account-login-code` with the code to show; resolves when sign-in finishes. */
   addAccount: (jobId: string) => invoke<Account>("add_account", { jobId }),
