@@ -8,7 +8,6 @@ use std::collections::HashMap;
 use std::sync::{LazyLock, Mutex};
 use std::time::Duration;
 
-use keyring::Entry;
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use tauri::{AppHandle, Emitter, State};
@@ -41,66 +40,9 @@ fn check_uuid(u: &str) -> AppResult<()> {
     if valid_uuid(u) { Ok(()) } else { Err(AppError::Invalid("Not a Minecraft account id".into())) }
 }
 
-// Windows Credential Manager caps a secret at 2560 bytes (UTF-16), and Microsoft
-// refresh tokens can be longer, so they're stored in chunks plus a count.
-const CHUNK: usize = 1000;
-
-fn entry(uuid: &str, part: Option<usize>) -> AppResult<Entry> {
-    let name = match part {
-        Some(i) => format!("account:{uuid}:{i}"),
-        None => format!("account:{uuid}"),
-    };
-    Ok(Entry::new(secrets::SERVICE, &name)?)
-}
-
-fn chunk_count(uuid: &str) -> AppResult<usize> {
-    match entry(uuid, None)?.get_password() {
-        Ok(n) => Ok(n.parse().unwrap_or(0)),
-        Err(keyring::Error::NoEntry) => Ok(0),
-        Err(e) => Err(e.into()),
-    }
-}
-
-fn delete_refresh(uuid: &str) -> AppResult<()> {
-    let n = chunk_count(uuid)?;
-    for i in 0..n {
-        match entry(uuid, Some(i))?.delete_credential() {
-            Ok(()) | Err(keyring::Error::NoEntry) => {}
-            Err(e) => return Err(e.into()),
-        }
-    }
-    match entry(uuid, None)?.delete_credential() {
-        Ok(()) | Err(keyring::Error::NoEntry) => Ok(()),
-        Err(e) => Err(e.into()),
-    }
-}
-
-fn save_refresh(uuid: &str, token: &str) -> AppResult<()> {
-    delete_refresh(uuid)?;
-    let chars: Vec<char> = token.chars().collect();
-    let parts: Vec<String> = chars.chunks(CHUNK).map(|c| c.iter().collect()).collect();
-    for (i, p) in parts.iter().enumerate() {
-        entry(uuid, Some(i))?.set_password(p)?;
-    }
-    // The count last, so a half-written token reads as missing rather than corrupt.
-    entry(uuid, None)?.set_password(&parts.len().to_string())?;
-    Ok(())
-}
-
-fn load_refresh(uuid: &str) -> AppResult<Option<String>> {
-    let n = chunk_count(uuid)?;
-    if n == 0 {
-        return Ok(None);
-    }
-    let mut out = String::new();
-    for i in 0..n {
-        match entry(uuid, Some(i))?.get_password() {
-            Ok(p) => out.push_str(&p),
-            Err(keyring::Error::NoEntry) => return Ok(None),
-            Err(e) => return Err(e.into()),
-        }
-    }
-    Ok(Some(out))
+/// Keychain key holding an account's Microsoft refresh token.
+fn refresh_key(uuid: &str) -> String {
+    format!("account:{uuid}")
 }
 
 /// Minecraft access tokens by account, with their expiry. Never written to disk.
@@ -226,7 +168,7 @@ async fn store(app: &AppHandle, ep: &Endpoints, tokens: MsTokens) -> AppResult<A
     let refresh = tokens
         .refresh_token
         .ok_or_else(|| AppError::Api("Microsoft didn't return a refresh token".into()))?;
-    save_refresh(&p.id, &refresh)?;
+    secrets::save_long(&refresh_key(&p.id), &refresh)?;
     SESSIONS.lock().unwrap().insert(p.id.clone(), (session.access_token.clone(), session.expires_at));
     logs::info(format!("signed in Minecraft account {}", p.name));
     db::with(app, |c| {
@@ -288,7 +230,7 @@ pub async fn access_token(app: &AppHandle, uuid: &str, force: bool) -> AppResult
     }
     let client_id = client_id(&api_base()).await?;
     let ep = Endpoints::live();
-    let Some(refresh) = load_refresh(uuid)? else {
+    let Some(refresh) = secrets::load_long(&refresh_key(uuid))? else {
         db::with(app, |c| c.execute("UPDATE accounts SET needs_login = 1 WHERE uuid = ?1", [uuid]))?;
         return Err(AppError::SignInAgain);
     };
@@ -305,7 +247,7 @@ pub async fn access_token(app: &AppHandle, uuid: &str, force: bool) -> AppResult
     }
     // Microsoft expects the old refresh token to be discarded for the new one.
     if let Some(new) = &tokens.refresh_token {
-        save_refresh(uuid, new)?;
+        secrets::save_long(&refresh_key(uuid), new)?;
     }
     db::with(app, |c| upsert(c, &session.profile))?;
     SESSIONS.lock().unwrap().insert(uuid.to_string(), (session.access_token.clone(), session.expires_at));
@@ -331,7 +273,7 @@ pub fn set_active_account(db: State<Db>, uuid: String) -> AppResult<()> {
 #[tauri::command]
 pub fn remove_account(db: State<Db>, uuid: String) -> AppResult<()> {
     check_uuid(&uuid)?;
-    delete_refresh(&uuid)?;
+    secrets::delete_long(&refresh_key(&uuid))?;
     SESSIONS.lock().unwrap().remove(&uuid);
     let conn = db.0.lock().unwrap();
     conn.execute("DELETE FROM accounts WHERE uuid = ?1", [&uuid])?;

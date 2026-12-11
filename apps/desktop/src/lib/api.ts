@@ -361,6 +361,20 @@ export interface SyncProfile {
   spec: SyncSpec;
 }
 
+/** The FluxWB account (FluxWB Cloud), signed in through the website. */
+export interface CloudUser {
+  id: string;
+  email: string;
+  name: string | null;
+  picture: string | null;
+}
+
+export interface CloudSession {
+  id: string;
+  deviceName: string | null;
+  lastUsedAt: string | null;
+}
+
 export interface Account {
   /** Minecraft UUID without dashes. */
   uuid: string;
@@ -525,6 +539,13 @@ export const api = {
   /** Changes whenever content files change, for noticing outside edits. */
   contentStamp: (instanceId: number) => invoke<string>("content_stamp", { instanceId }),
   clearCache: () => invoke<null>("clear_cache"),
+  /** From this computer only, so it works offline. */
+  cloudAccount: () => invoke<CloudUser | null>("cloud_account"),
+  /** Opens the browser; resolves when sign-in finishes there. Cancel with the job. */
+  cloudSignIn: (jobId: string) => invoke<CloudUser>("cloud_sign_in", { jobId }),
+  cloudSessions: () => invoke<CloudSession[]>("cloud_sessions"),
+  cloudRevokeSession: (id: string) => invoke<null>("cloud_revoke_session", { id }),
+  cloudSignOut: () => invoke<null>("cloud_sign_out"),
   listAccounts: () => invoke<Account[]>("list_accounts"),
   /** Emits `account-login-code` with the code to show; resolves when sign-in finishes. */
   addAccount: (jobId: string) => invoke<Account>("add_account", { jobId }),

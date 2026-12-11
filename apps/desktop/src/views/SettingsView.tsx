@@ -35,6 +35,10 @@ export function SettingsView() {
         <MinecraftAccounts />
       </Section>
 
+      <Section title="settings.cloud" hint="settings.cloud.hint">
+        <FluxAccount />
+      </Section>
+
       <Section title="settings.appearance">
         <Row label={t("settings.theme")}>
           <div role="radiogroup" aria-label={t("settings.theme")} className="flex rounded-md bg-raised p-0.5">
@@ -423,5 +427,90 @@ function SmallButton(props: { onClick: () => void; disabled?: boolean; children:
     >
       {props.children}
     </button>
+  );
+}
+
+/** The optional FluxWB account: sign in through the website, see and end sessions. */
+function FluxAccount() {
+  const qc = useQueryClient();
+  const account = useQuery({ queryKey: ["cloudAccount"], queryFn: api.cloudAccount });
+  const user = account.data ?? null;
+  const [jobId, setJobId] = useState<string | null>(null);
+  const changed = () => {
+    void qc.invalidateQueries({ queryKey: ["cloudAccount"] });
+    void qc.invalidateQueries({ queryKey: ["cloudSessions"] });
+  };
+  const sessions = useQuery({
+    queryKey: ["cloudSessions"],
+    queryFn: api.cloudSessions,
+    enabled: user !== null,
+    retry: false,
+  });
+  const signIn = useMutation({
+    mutationFn: async () => {
+      const id = crypto.randomUUID();
+      setJobId(id);
+      try {
+        return await api.cloudSignIn(id);
+      } finally {
+        setJobId(null);
+      }
+    },
+    onSuccess: changed,
+  });
+  const revoke = useMutation({ mutationFn: api.cloudRevokeSession, onSettled: changed });
+  const signOut = useMutation({ mutationFn: api.cloudSignOut, onSettled: changed });
+  const error = [signIn.error, sessions.error, revoke.error, signOut.error].find(
+    (e) => e && !String(e).includes("Cancelled"),
+  );
+
+  if (!user) {
+    return (
+      <div className="space-y-2 py-3">
+        {jobId ? (
+          <div className="flex items-center gap-3 text-sm">
+            <span className="text-muted">{t("cloud.waiting")}</span>
+            <SmallButton onClick={() => void api.cancelJob(jobId)}>{t("action.cancel")}</SmallButton>
+          </div>
+        ) : (
+          <SmallButton onClick={() => signIn.mutate()}>{t("cloud.signIn")}</SmallButton>
+        )}
+        {error && <ErrorText>{String(error)}</ErrorText>}
+      </div>
+    );
+  }
+  return (
+    <div className="space-y-3 py-3">
+      <div className="flex items-center gap-3">
+        {user.picture ? (
+          <img src={user.picture} alt="" className="size-9 rounded-full" referrerPolicy="no-referrer" />
+        ) : null}
+        <div className="min-w-0 flex-1">
+          <div className="truncate text-sm font-medium">{user.name ?? user.email}</div>
+          <div className="truncate text-xs text-muted">{user.email}</div>
+        </div>
+        <SmallButton onClick={() => signOut.mutate()} disabled={signOut.isPending}>
+          {t("cloud.signOut")}
+        </SmallButton>
+      </div>
+      <div>
+        <div className="text-xs font-medium text-muted">{t("cloud.sessions")}</div>
+        {sessions.isPending && <p className="mt-1 text-xs text-muted">{t("cloud.loading")}</p>}
+        <ul className="mt-1 divide-y divide-line">
+          {sessions.data?.map((s) => (
+            <li key={s.id} className="flex items-center gap-3 py-2 text-sm">
+              <span className="min-w-0 flex-1 truncate">{s.deviceName ?? t("cloud.unknownDevice")}</span>
+              {s.lastUsedAt && (
+                <span className="text-xs text-muted">{new Date(s.lastUsedAt).toLocaleDateString()}</span>
+              )}
+              <SmallButton onClick={() => revoke.mutate(s.id)} disabled={revoke.isPending}>
+                {t("cloud.revoke")}
+              </SmallButton>
+            </li>
+          ))}
+        </ul>
+      </div>
+      {error && <ErrorText>{String(error)}</ErrorText>}
+    </div>
   );
 }

@@ -382,5 +382,14 @@
   "accounts.add.enter": "Enter this code on Microsoft’s sign-in page:",
   "accounts.add.open": "Copy code and open Microsoft",
   "accounts.add.waiting": "Waiting for you to finish signing in…",
-  "accounts.add.private": "Your sign-in stays on this PC, in the system keychain. FluxWB never sees your password."
+  "accounts.add.private": "Your sign-in stays on this PC, in the system keychain. FluxWB never sees your password.",
+  "settings.cloud": "FluxWB account",
+  "settings.cloud.hint": "Optional. It will add friends, settings sync and share codes. Everything else works without it.",
+  "cloud.signIn": "Sign in",
+  "cloud.waiting": "Finish signing in in your browser…",
+  "cloud.signOut": "Sign out",
+  "cloud.sessions": "Signed-in devices",
+  "cloud.loading": "Loading…",
+  "cloud.unknownDevice": "Unknown device",
+  "cloud.revoke": "Sign out device"
 }

@@ -1,5 +1,6 @@
 mod accounts;
 mod browse;
+mod cloud;
 mod content;
 mod datadir;
 mod db;
@@ -70,6 +71,11 @@ pub fn run() {
             accounts::check_account,
             accounts::set_active_account,
             accounts::remove_account,
+            cloud::cloud_account,
+            cloud::cloud_sign_in,
+            cloud::cloud_sessions,
+            cloud::cloud_revoke_session,
+            cloud::cloud_sign_out,
             settings::get_settings,
             settings::save_settings,
             secrets::secret_status,
