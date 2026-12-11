@@ -546,6 +546,11 @@ export const api = {
   cloudSessions: () => invoke<CloudSession[]>("cloud_sessions"),
   cloudRevokeSession: (id: string) => invoke<null>("cloud_revoke_session", { id }),
   cloudSignOut: () => invoke<null>("cloud_sign_out"),
+  /** Downloads what's missing, then starts the game with the active account. */
+  launchInstance: (instanceId: number, jobId: string) =>
+    invoke<null>("launch_instance", { instanceId, jobId }),
+  stopInstance: (instanceId: number) => invoke<null>("stop_instance", { instanceId }),
+  runningInstances: () => invoke<number[]>("running_instances"),
   listAccounts: () => invoke<Account[]>("list_accounts"),
   /** Emits `account-login-code` with the code to show; resolves when sign-in finishes. */
   addAccount: (jobId: string) => invoke<Account>("add_account", { jobId }),

@@ -146,6 +146,12 @@ fn find(conn: &Connection, uuid: &str) -> AppResult<Account> {
         .ok_or_else(|| AppError::Invalid("That account isn't signed in on this PC".into()))
 }
 
+/// The active account as (UUID, name), if it is still listed.
+pub fn active_profile(conn: &Connection) -> AppResult<Option<(String, String)>> {
+    let Some(uuid) = active(conn)? else { return Ok(None) };
+    Ok(find(conn, &uuid).ok().map(|a| (a.uuid, a.name)))
+}
+
 #[tauri::command]
 pub fn list_accounts(db: State<Db>) -> AppResult<Vec<Account>> {
     all(&db.0.lock().unwrap())

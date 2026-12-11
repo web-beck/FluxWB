@@ -2,8 +2,9 @@ import { t } from "../lib/i18n";
 import { describe, useSelectedInstance } from "../hooks/useInstances";
 import { useUi, type View } from "../store";
 import { Button, InstanceIcon } from "./ui";
+import { PlayButton } from "./PlayButton";
 
-const TABS: View[] = ["library", "updates", "sync", "history"];
+const TABS: View[] = ["library", "updates", "sync", "history", "console"];
 
 export function TopBar() {
   const view = useUi((s) => s.view);
@@ -25,6 +26,7 @@ export function TopBar() {
             <Button className="shrink-0" onClick={() => openDialog("edit")}>
               {t("instances.edit")}
             </Button>
+            <PlayButton instance={instance} />
           </>
         ) : (
           <h1 className="text-sm font-medium text-muted">{t("instances.none")}</h1>

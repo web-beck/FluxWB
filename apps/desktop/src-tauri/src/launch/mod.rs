@@ -1,0 +1,524 @@
+//! Launching Minecraft: game files, libraries, natives, assets and a Java runtime from
+//! Mojang's servers into shared caches under `<data dir>/minecraft`, then the game
+//! process with its output streamed to the UI.
+
+pub mod meta;
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::io::{BufRead, BufReader, Read};
+use std::path::{Path, PathBuf};
+use std::process::{Child, Command, Stdio};
+use std::sync::{LazyLock, Mutex};
+use std::time::Duration;
+
+use serde::Serialize;
+use serde_json::Value;
+use sha1::{Digest, Sha1};
+use tauri::{AppHandle, Emitter, Manager};
+
+use crate::datadir::DataDir;
+use crate::downloads::{self, Fetch};
+use crate::error::{AppError, AppResult};
+use crate::http::{self, CLIENT, Expect};
+use crate::instances::{self, Loader};
+use crate::jobs::Job;
+use crate::{accounts, db, logs, settings, util};
+use meta::{Platform, Version};
+
+const RUNTIMES_URL: &str = "https://launchermeta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json";
+// shortcut: fixed heap until per-instance memory settings arrive (launcher milestone 7).
+const DEFAULT_JVM: [&str; 2] = ["-Xmx2G", "-Xms512M"];
+
+fn root(app: &AppHandle) -> PathBuf {
+    app.state::<DataDir>().current.join("minecraft")
+}
+
+/// Reads `path` if it's there and matches `sha1`; otherwise downloads it (verified) first.
+async fn cached(path: &Path, url: &str, sha1: Option<&str>) -> AppResult<Vec<u8>> {
+    if let Ok(bytes) = fs::read(path)
+        && sha1.is_none_or(|want| util::hex(&Sha1::digest(&bytes)).eq_ignore_ascii_case(want))
+    {
+        return Ok(bytes);
+    }
+    if let Some(parent) = path.parent() {
+        fs::create_dir_all(parent)?;
+    }
+    let tmp = PathBuf::from(format!("{}.fluxwb-part", path.display()));
+    let expect = Expect { sha1: sha1.map(String::from), ..Default::default() };
+    http::download(url, &tmp, &expect, || false).await?;
+    fs::rename(&tmp, path)?;
+    Ok(fs::read(path)?)
+}
+
+/// The version JSON for `id`, with `inheritsFrom` parents merged in.
+async fn version(root: &Path, id: &str) -> AppResult<Version> {
+    let manifest_path = root.join("versions").join("version_manifest_v2.json");
+    // Fresh when online; the cached copy when not.
+    let fresh = async {
+        let bytes = http::send(CLIENT.get(meta::MANIFEST_URL)).await?.bytes().await?.to_vec();
+        serde_json::from_slice::<meta::Manifest>(&bytes)?;
+        fs::create_dir_all(root.join("versions"))?;
+        fs::write(&manifest_path, &bytes)?;
+        AppResult::Ok(bytes)
+    }
+    .await;
+    let bytes = match fresh {
+        Ok(b) => b,
+        Err(e) => fs::read(&manifest_path).map_err(|_| e)?,
+    };
+    let manifest: meta::Manifest = serde_json::from_slice(&bytes)?;
+    let mut chain: Vec<Value> = Vec::new();
+    let mut next = Some(id.to_string());
+    while let Some(vid) = next.take() {
+        if chain.len() > 5 {
+            return Err(AppError::Invalid("Version files inherit from each other in a loop".into()));
+        }
+        let path = util::join_rel(&root.join("versions"), &format!("{vid}/{vid}.json"))?;
+        let entry = manifest.versions.iter().find(|v| v.id == vid);
+        let bytes = match entry {
+            Some(e) => cached(&path, &e.url, Some(&e.sha1)).await?,
+            // Loader versions (M4) are written locally, not listed by Mojang.
+            None => fs::read(&path)
+                .map_err(|_| AppError::Invalid(format!("Minecraft {vid} isn't a known version")))?,
+        };
+        let v: Value = serde_json::from_slice(&bytes)?;
+        next = v["inheritsFrom"].as_str().map(String::from);
+        chain.push(v);
+    }
+    let mut merged = chain.pop().expect("at least one");
+    while let Some(child) = chain.pop() {
+        merged = meta::merge(child, merged)?;
+    }
+    Ok(serde_json::from_value(merged)?)
+}
+
+struct Want {
+    label: String,
+    url: String,
+    dest: PathBuf,
+    sha1: Option<String>,
+    size: Option<u64>,
+}
+
+/// Downloads what's missing (size check for files already there; new files are verified).
+async fn fetch_missing(job: &Job, concurrency: u8, wants: Vec<Want>) -> AppResult<()> {
+    let missing: Vec<Want> = wants
+        .into_iter()
+        .filter(|w| fs::metadata(&w.dest).map_or(true, |m| w.size.is_some_and(|s| s != m.len())))
+        .collect();
+    if missing.is_empty() {
+        return Ok(());
+    }
+    let mut fetches = Vec::with_capacity(missing.len());
+    for w in &missing {
+        if let Some(parent) = w.dest.parent() {
+            fs::create_dir_all(parent)?;
+        }
+        fetches.push(Fetch {
+            label: w.label.clone(),
+            url: w.url.clone(),
+            expect: Expect { sha1: w.sha1.clone(), size: w.size, ..Default::default() },
+            tmp: PathBuf::from(format!("{}.fluxwb-part", w.dest.display())),
+        });
+    }
+    let results = downloads::fetch_all(job, concurrency, &fetches).await?;
+    let mut first_error = None;
+    for ((f, w), r) in fetches.iter().zip(&missing).zip(results) {
+        match r {
+            Ok(()) => fs::rename(&f.tmp, &w.dest)?,
+            Err(e) => {
+                first_error.get_or_insert(format!("{}: {e}", w.label));
+            }
+        }
+    }
+    match first_error {
+        Some(e) => Err(AppError::Api(format!("Some game files couldn't be downloaded. {e}"))),
+        None => Ok(()),
+    }
+}
+
+/// Mojang's Java runtime for this version, downloaded on first use. Returns the java binary.
+async fn java(job: &Job, root: &Path, v: &Version, concurrency: u8) -> AppResult<PathBuf> {
+    let component = v.java_version.as_ref().map_or("jre-legacy", |j| j.component.as_str());
+    let p = Platform::current();
+    let platform = match (p.os, p.arch) {
+        ("windows", "x86") => "windows-x86",
+        ("windows", "arm64") => "windows-arm64",
+        ("windows", _) => "windows-x64",
+        ("linux", "x86") => "linux-i386",
+        ("osx", "arm64") => "mac-os-arm64",
+        ("osx", _) => "mac-os",
+        _ => "linux",
+    };
+    let all: Value = http::json(CLIENT.get(RUNTIMES_URL)).await?;
+    let manifest_url = all[platform][component][0]["manifest"]["url"].as_str().ok_or_else(|| {
+        AppError::Invalid(format!("Mojang has no Java runtime \"{component}\" for this system"))
+    })?;
+    let manifest: Value = http::json(CLIENT.get(manifest_url)).await?;
+    let dir = util::join_rel(&root.join("runtimes"), component)?;
+    let files =
+        manifest["files"].as_object().ok_or_else(|| AppError::Api("Bad Java runtime manifest".into()))?;
+    let mut wants = Vec::new();
+    let mut executables = Vec::new();
+    for (rel, f) in files {
+        let dest = util::join_rel(&dir, rel)?;
+        match f["type"].as_str() {
+            Some("directory") => fs::create_dir_all(&dest)?,
+            Some("file") => {
+                let raw = &f["downloads"]["raw"];
+                if f["executable"].as_bool() == Some(true) {
+                    executables.push(dest.clone());
+                }
+                wants.push(Want {
+                    label: format!("Java: {rel}"),
+                    url: raw["url"].as_str().unwrap_or_default().to_string(),
+                    dest,
+                    sha1: raw["sha1"].as_str().map(String::from),
+                    size: raw["size"].as_u64(),
+                });
+            }
+            // Symlinks only appear in the macOS runtimes.
+            _ => {}
+        }
+    }
+    fetch_missing(job, concurrency, wants).await?;
+    #[cfg(unix)]
+    for exe in executables {
+        use std::os::unix::fs::PermissionsExt;
+        fs::set_permissions(&exe, fs::Permissions::from_mode(0o755))?;
+    }
+    #[cfg(not(unix))]
+    let _ = executables;
+    let bin = if cfg!(windows) { "bin/javaw.exe" } else { "bin/java" };
+    Ok(dir.join(bin))
+}
+
+/// Native libraries (.dll/.so/.dylib) from natives jars, flattened into `dir`.
+fn extract_natives(jars: &[PathBuf], dir: &Path) -> AppResult<()> {
+    fs::create_dir_all(dir)?;
+    for jar in jars {
+        let mut zip = zip::ZipArchive::new(fs::File::open(jar)?)
+            .map_err(|e| AppError::Invalid(format!("Broken natives file {}: {e}", jar.display())))?;
+        for i in 0..zip.len() {
+            let mut entry = zip.by_index(i).map_err(|e| AppError::Invalid(e.to_string()))?;
+            let Ok(name) = entry.name().map(|n| n.into_owned()) else { continue };
+            let file = name.rsplit('/').next().unwrap_or("");
+            if name.starts_with("META-INF/")
+                || !(file.ends_with(".dll") || file.ends_with(".so") || file.ends_with(".dylib"))
+            {
+                continue;
+            }
+            let dest = util::child(dir, file)?;
+            let mut bytes = Vec::new();
+            entry.read_to_end(&mut bytes)?;
+            fs::write(dest, bytes)?;
+        }
+    }
+    Ok(())
+}
+
+/// Everything needed to start `v` in `game_dir`: files, Java, and the command line.
+async fn prepare(
+    app: &AppHandle,
+    job: &Job,
+    v: &Version,
+    game_dir: &Path,
+) -> AppResult<(PathBuf, HashMap<&'static str, String>)> {
+    let root = root(app);
+    let concurrency = db::with(app, settings::load)?.download_concurrency;
+    let p = Platform::current();
+
+    job.progress(0, 0, "Game files");
+    let client =
+        v.downloads.get("client").ok_or_else(|| AppError::Invalid("This version has no client".into()))?;
+    let client_jar = util::join_rel(&root.join("versions"), &format!("{0}/{0}.jar", v.id))?;
+    let libs = meta::library_files(v, p);
+    let lib_root = root.join("libraries");
+    let mut wants = vec![Want {
+        label: format!("Minecraft {}", v.id),
+        url: client.url.clone(),
+        dest: client_jar.clone(),
+        sha1: Some(client.sha1.clone()),
+        size: Some(client.size),
+    }];
+    for l in &libs {
+        wants.push(Want {
+            label: l.path.rsplit('/').next().unwrap_or(&l.path).to_string(),
+            url: l.url.clone(),
+            dest: util::join_rel(&lib_root, &l.path)?,
+            sha1: l.sha1.clone(),
+            size: l.size,
+        });
+    }
+    fetch_missing(job, concurrency, wants).await?;
+
+    job.progress(0, 0, "Assets");
+    let index_ref =
+        v.asset_index.as_ref().ok_or_else(|| AppError::Invalid("This version has no assets".into()))?;
+    let assets = root.join("assets");
+    let index_bytes = cached(
+        &util::join_rel(&assets.join("indexes"), &format!("{}.json", index_ref.id))?,
+        &index_ref.url,
+        Some(&index_ref.sha1),
+    )
+    .await?;
+    let index: Value = serde_json::from_slice(&index_bytes)?;
+    let objects = index["objects"].as_object().cloned().unwrap_or_default();
+    let mut wants = Vec::new();
+    let mut seen = HashSet::new();
+    for (name, o) in &objects {
+        let (Some(hash), Some(size)) = (o["hash"].as_str(), o["size"].as_u64()) else { continue };
+        if hash.len() < 2 || !hash.chars().all(|c| c.is_ascii_hexdigit()) || !seen.insert(hash.to_string()) {
+            continue;
+        }
+        wants.push(Want {
+            label: name.clone(),
+            url: format!("{}/{}/{hash}", meta::RESOURCES_URL, &hash[..2]),
+            dest: assets.join("objects").join(&hash[..2]).join(hash),
+            sha1: Some(hash.to_string()),
+            size: Some(size),
+        });
+    }
+    fetch_missing(job, concurrency.max(8), wants).await?;
+    // Versions before 1.7 read assets by name from a "virtual" copy or the game folder.
+    let virtual_dir = util::join_rel(&assets.join("virtual"), &index_ref.id)?;
+    let legacy_virtual = index["virtual"].as_bool() == Some(true);
+    let to_resources = index["map_to_resources"].as_bool() == Some(true);
+    if legacy_virtual || to_resources {
+        let target = if to_resources { game_dir.join("resources") } else { virtual_dir.clone() };
+        for (name, o) in &objects {
+            let Some(hash) = o["hash"].as_str().filter(|h| h.len() > 2) else { continue };
+            let dest = util::join_rel(&target, name)?;
+            if !dest.exists() {
+                if let Some(parent) = dest.parent() {
+                    fs::create_dir_all(parent)?;
+                }
+                fs::copy(assets.join("objects").join(&hash[..2]).join(hash), dest)?;
+            }
+        }
+    }
+
+    job.progress(0, 0, "Java");
+    let java = java(job, &root, v, concurrency).await?;
+
+    let natives = util::join_rel(&root.join("natives"), &v.id)?;
+    let native_jars: Vec<PathBuf> = libs
+        .iter()
+        .filter(|l| l.natives)
+        .map(|l| util::join_rel(&lib_root, &l.path))
+        .collect::<AppResult<_>>()?;
+    extract_natives(&native_jars, &natives)?;
+
+    let sep = if cfg!(windows) { ";" } else { ":" };
+    let mut classpath: Vec<String> =
+        libs.iter().map(|l| lib_root.join(&l.path).display().to_string()).collect();
+    classpath.push(client_jar.display().to_string());
+    let path = |p: &Path| p.display().to_string();
+    // The account's variables are added by the caller, right before starting.
+    let vars: HashMap<&'static str, String> = [
+        ("auth_xuid", String::new()),
+        ("clientid", String::new()),
+        ("user_type", "msa".into()),
+        ("user_properties", "{}".into()),
+        ("version_name", v.id.clone()),
+        ("version_type", v.kind.clone()),
+        ("game_directory", path(game_dir)),
+        ("assets_root", path(&assets)),
+        ("game_assets", path(&virtual_dir)),
+        ("assets_index_name", index_ref.id.clone()),
+        ("natives_directory", path(&natives)),
+        ("library_directory", path(&lib_root)),
+        ("classpath", classpath.join(sep)),
+        ("classpath_separator", sep.into()),
+        ("launcher_name", "FluxWB".into()),
+        ("launcher_version", env!("CARGO_PKG_VERSION").into()),
+    ]
+    .into();
+    Ok((java, vars))
+}
+
+static RUNNING: LazyLock<Mutex<HashMap<i64, Child>>> = LazyLock::new(Default::default);
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GameLine {
+    instance_id: i64,
+    line: String,
+    stderr: bool,
+}
+
+#[derive(Clone, Serialize)]
+#[serde(rename_all = "camelCase")]
+struct GameState {
+    instance_id: i64,
+    running: bool,
+    exit_code: Option<i32>,
+}
+
+fn pipe(app: &AppHandle, instance_id: i64, stream: impl Read + Send + 'static, stderr: bool) {
+    let app = app.clone();
+    std::thread::spawn(move || {
+        for line in BufReader::new(stream).lines().map_while(Result::ok) {
+            let _ = app.emit("game-log", GameLine { instance_id, line, stderr });
+        }
+    });
+}
+
+/// Downloads what's missing and starts the game with the active account. Vanilla only
+/// for now: loaders come with managed instances (launcher milestone 4).
+#[tauri::command]
+pub async fn launch_instance(app: AppHandle, instance_id: i64, job_id: String) -> AppResult<()> {
+    if RUNNING.lock().unwrap().contains_key(&instance_id) {
+        return Err(AppError::Invalid("This instance is already running".into()));
+    }
+    let (game_dir, meta) = db::with(&app, |c| {
+        AppResult::Ok((instances::path_of(c, instance_id)?, instances::meta_of(c, instance_id)?))
+    })?;
+    if let Some(l) = meta.loader.filter(|l| *l != Loader::Vanilla) {
+        return Err(AppError::Invalid(format!(
+            "FluxWB can launch vanilla instances so far. {l:?} instances are coming with the next update."
+        )));
+    }
+    let mc = meta
+        .mc_version
+        .ok_or_else(|| AppError::Invalid("Set this instance's Minecraft version first (Edit)".into()))?;
+    util::ensure_minecraft_closed(&game_dir)?;
+    let job = Job::start(&app, job_id);
+    let v = version(&root(&app), &mc).await?;
+    // Files first: they download without an account, and the token is freshest last.
+    let (java, mut vars) = prepare(&app, &job, &v, &game_dir).await?;
+    job.check()?;
+    let (uuid, name) = db::with(&app, accounts::active_profile)?.ok_or_else(|| {
+        AppError::Invalid("Game files are ready. Sign in with a Microsoft account to play.".into())
+    })?;
+    let token = accounts::access_token(&app, &uuid, false).await?;
+    vars.insert("auth_session", format!("token:{token}:{uuid}"));
+    vars.insert("auth_access_token", token);
+    vars.insert("auth_player_name", name);
+    vars.insert("auth_uuid", uuid);
+    let extra: Vec<String> = DEFAULT_JVM.iter().map(|s| s.to_string()).collect();
+    let args = meta::command_line(&v, Platform::current(), &vars, &extra);
+
+    let mut cmd = Command::new(&java);
+    cmd.args(&args).current_dir(&game_dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
+    }
+    let mut child = cmd.spawn().map_err(|e| AppError::Invalid(format!("Couldn't start Java: {e}")))?;
+    if let Some(out) = child.stdout.take() {
+        pipe(&app, instance_id, out, false);
+    }
+    if let Some(err) = child.stderr.take() {
+        pipe(&app, instance_id, err, true);
+    }
+    RUNNING.lock().unwrap().insert(instance_id, child);
+    // Never log the command line: it carries the access token.
+    logs::info(format!("started Minecraft {} for instance {instance_id}", v.id));
+    let _ = app.emit("game-state", GameState { instance_id, running: true, exit_code: None });
+
+    let app2 = app.clone();
+    std::thread::spawn(move || {
+        loop {
+            std::thread::sleep(Duration::from_millis(500));
+            let mut running = RUNNING.lock().unwrap();
+            let Some(child) = running.get_mut(&instance_id) else { break };
+            if let Ok(Some(status)) = child.try_wait() {
+                running.remove(&instance_id);
+                drop(running);
+                logs::info(format!("Minecraft for instance {instance_id} exited with {status}"));
+                let _ = app2
+                    .emit("game-state", GameState { instance_id, running: false, exit_code: status.code() });
+                break;
+            }
+        }
+    });
+    Ok(())
+}
+
+#[tauri::command]
+pub fn stop_instance(instance_id: i64) -> AppResult<()> {
+    if let Some(child) = RUNNING.lock().unwrap().get_mut(&instance_id) {
+        child.kill()?;
+    }
+    Ok(())
+}
+
+#[tauri::command]
+pub fn running_instances() -> Vec<i64> {
+    RUNNING.lock().unwrap().keys().copied().collect()
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn natives_are_flattened_and_meta_inf_skipped() {
+        use std::io::Write;
+        let dir = std::env::temp_dir().join(format!("fluxwb-natives-{}", std::process::id()));
+        let _ = fs::remove_dir_all(&dir);
+        fs::create_dir_all(&dir).unwrap();
+        let jar = dir.join("n.jar");
+        {
+            let mut z = zip::ZipWriter::new(fs::File::create(&jar).unwrap());
+            let opts = zip::write::SimpleFileOptions::default();
+            for (name, body) in
+                [("windows/x64/org/lwjgl/lwjgl.dll", "dll"), ("META-INF/x.dll", "no"), ("readme.txt", "no")]
+            {
+                z.start_file(name, opts).unwrap();
+                z.write_all(body.as_bytes()).unwrap();
+            }
+            z.finish().unwrap();
+        }
+        let out = dir.join("natives");
+        extract_natives(&[jar], &out).unwrap();
+        let names: Vec<String> = fs::read_dir(&out)
+            .unwrap()
+            .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+            .collect();
+        assert_eq!(names, ["lwjgl.dll"]);
+        fs::remove_dir_all(&dir).unwrap();
+    }
+}
+
+#[cfg(test)]
+mod live {
+    use super::*;
+
+    /// Against Mojang's real metadata (no game files):
+    /// `cargo test real_version_metadata -- --ignored --nocapture`
+    #[test]
+    #[ignore]
+    fn real_version_metadata() {
+        let root = std::env::temp_dir().join("fluxwb-live-meta");
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        for id in ["26.4", "1.8.9"] {
+            let v = rt.block_on(version(&root, id)).unwrap();
+            let libs = meta::library_files(&v, Platform::current());
+            let component =
+                v.java_version.as_ref().map_or("jre-legacy", |j| j.component.as_str()).to_string();
+            println!(
+                "{id}: main={} libs={} natives={} assets={} java={component} modern_args={}",
+                v.main_class,
+                libs.len(),
+                libs.iter().filter(|l| l.natives).count(),
+                v.asset_index.as_ref().unwrap().id,
+                v.arguments.is_some()
+            );
+            assert!(!libs.is_empty() && v.downloads.contains_key("client"));
+            let all: Value = rt.block_on(http::json(CLIENT.get(RUNTIMES_URL))).unwrap();
+            assert!(
+                all["windows-x64"][&component][0]["manifest"]["url"].is_string(),
+                "no runtime {component}"
+            );
+            let vars: HashMap<&str, String> = [("auth_player_name", "Steve".to_string())].into();
+            let args = meta::command_line(&v, Platform::current(), &vars, &[]);
+            assert!(args.contains(&v.main_class));
+            let unresolved: Vec<&String> = args.iter().filter(|a| a.contains("${")).collect();
+            println!("  placeholders left for prepare() to fill: {unresolved:?}");
+        }
+    }
+}

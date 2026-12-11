@@ -9,6 +9,7 @@ mod error;
 mod http;
 mod instances;
 mod jobs;
+mod launch;
 mod links;
 mod logs;
 #[cfg(test)]
@@ -129,6 +130,9 @@ pub fn run() {
             snapshots::delete_snapshot,
             logs::get_logs,
             logs::debug_info,
+            launch::launch_instance,
+            launch::stop_instance,
+            launch::running_instances,
             jobs::cancel_job,
         ])
         .run(tauri::generate_context!())

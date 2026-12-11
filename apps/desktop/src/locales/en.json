@@ -391,5 +391,14 @@
   "cloud.sessions": "Signed-in devices",
   "cloud.loading": "Loading…",
   "cloud.unknownDevice": "Unknown device",
-  "cloud.revoke": "Sign out device"
+  "cloud.revoke": "Sign out device",
+  "nav.console": "Console",
+  "play.play": "Play",
+  "play.stop": "Stop",
+  "play.preparing": "Getting ready…",
+  "console.search": "Search output",
+  "console.follow": "Follow output",
+  "console.copy": "Copy all",
+  "console.copied": "Copied",
+  "console.empty": "Press Play to start the game. Its output appears here."
 }

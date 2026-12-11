@@ -17,6 +17,8 @@ import { HistoryView } from "./views/HistoryView";
 import { SyncView } from "./views/SyncView";
 import { BrowseView } from "./views/BrowseView";
 import { useAutoCheck } from "./hooks/useUpdates";
+import { useGameEvents } from "./hooks/useGame";
+import { ConsoleView } from "./views/ConsoleView";
 
 export default function App() {
   const view = useUi((s) => s.view);
@@ -25,6 +27,7 @@ export default function App() {
   const instances = useInstances().data;
   const instance = useSelectedInstance();
   useAutoCheck();
+  useGameEvents();
 
   useEffect(() => {
     if (theme) document.documentElement.dataset.theme = theme;
@@ -44,6 +47,7 @@ export default function App() {
   else if (view === "library") content = <LibraryView key={instance.id} instance={instance} />;
   else if (view === "updates") content = <UpdatesView key={instance.id} instance={instance} />;
   else if (view === "history") content = <HistoryView key={instance.id} instance={instance} />;
+  else if (view === "console") content = <ConsoleView key={instance.id} instance={instance} />;
   else content = <SyncView key={instance.id} instance={instance} />;
 
   return (
