@@ -28,6 +28,8 @@ pub struct Instance {
     /// The user set version/loader by hand, so re-detecting leaves them alone.
     meta_locked: bool,
     icon_url: Option<String>,
+    /// The icon is one the user picked in FluxWB.
+    custom_icon: bool,
     missing: bool,
     /// Seconds played in FluxWB.
     playtime: i64,
@@ -53,19 +55,20 @@ pub struct InstanceEdit {
     loader_version: Option<String>,
 }
 
-const COLUMNS: &str = "id, path, meta, meta_locked, playtime, last_played";
+const COLUMNS: &str = "id, path, meta, meta_locked, playtime, last_played, custom_icon";
 
-type Row = (i64, String, String, bool, i64, Option<i64>);
+type Row = (i64, String, String, bool, i64, Option<i64>, Option<String>);
 
 fn read_row(r: &rusqlite::Row) -> rusqlite::Result<Row> {
-    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?, r.get(6)?))
 }
 
-fn row((id, path, meta, locked, playtime, last_played): Row) -> AppResult<Instance> {
+fn row((id, path, meta, locked, playtime, last_played, custom_icon): Row) -> AppResult<Instance> {
     let path = PathBuf::from(path);
     let meta: Meta = serde_json::from_str(&meta)?;
     Ok(Instance {
-        icon_url: meta.icon.as_deref().and_then(icon_url),
+        custom_icon: custom_icon.is_some(),
+        icon_url: custom_icon.or_else(|| meta.icon.as_deref().and_then(icon_url)),
         missing: !path.is_dir(),
         id,
         path,
@@ -276,6 +279,22 @@ pub fn redetect_instance(app: AppHandle, db: State<Db>, id: i64) -> AppResult<In
     get(&conn, id)
 }
 
+/// Sets the instance's icon from an image file, or with `None` goes back to the launcher's own.
+#[tauri::command]
+pub fn set_instance_icon(db: State<Db>, id: i64, path: Option<String>) -> AppResult<Instance> {
+    let conn = db.0.lock().unwrap();
+    get(&conn, id)?;
+    let url = match path {
+        Some(p) => Some(
+            icon_url(Path::new(&p))
+                .ok_or_else(|| AppError::Invalid("Pick a PNG, JPG, GIF or WebP image under 512 KB".into()))?,
+        ),
+        None => None,
+    };
+    conn.execute("UPDATE instances SET custom_icon = ?1 WHERE id = ?2", (url, id))?;
+    get(&conn, id)
+}
+
 #[tauri::command]
 pub fn remove_instance(db: State<Db>, id: i64) -> AppResult<()> {
     db.0.lock().unwrap().execute("DELETE FROM instances WHERE id = ?1", [id])?;
@@ -297,5 +316,15 @@ mod tests {
         assert!(got.missing && !got.meta_locked);
         save(&conn, id, &meta, true).unwrap();
         assert!(all(&conn).unwrap()[0].meta_locked);
+    }
+
+    #[test]
+    fn a_custom_icon_wins_over_the_launchers() {
+        let conn = crate::db::memory();
+        let id = insert(&conn, Path::new("/x/b"), &Meta::default()).unwrap();
+        assert_eq!(get(&conn, id).unwrap().icon_url, None);
+        conn.execute("UPDATE instances SET custom_icon = 'data:image/png;base64,AA' WHERE id = ?1", [id])
+            .unwrap();
+        assert_eq!(get(&conn, id).unwrap().icon_url.as_deref(), Some("data:image/png;base64,AA"));
     }
 }

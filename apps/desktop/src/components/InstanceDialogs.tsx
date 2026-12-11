@@ -1,4 +1,4 @@
-import { useState, type ChangeEvent } from "react";
+import { useEffect, useState, type ChangeEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { open as openDialog } from "@tauri-apps/plugin-dialog";
 import { ask } from "./ConfirmDialog";
@@ -195,7 +195,23 @@ function EditForm({ instance, onDone }: { instance: Instance; onDone: () => void
       onDone();
     },
   });
-  const error = save.error ?? redetect.error ?? remove.error;
+  const [iconState, setIcon] = useState({ url: instance.iconUrl, custom: instance.customIcon });
+  const icon = useMutation({
+    mutationFn: async (pick: boolean) => {
+      let path: string | null = null;
+      if (pick) {
+        const f = await openDialog({
+          filters: [{ name: t("edit.icon.images"), extensions: ["png", "jpg", "jpeg", "gif", "webp"] }],
+        });
+        if (typeof f !== "string") return;
+        path = f;
+      }
+      const i = await api.setInstanceIcon(instance.id, path);
+      setIcon({ url: i.iconUrl, custom: i.customIcon });
+      await refresh();
+    },
+  });
+  const error = save.error ?? redetect.error ?? remove.error ?? icon.error;
   const field = (key: "mcVersion" | "loaderVersion") => ({
     value: edit[key] ?? "",
     onChange: (e: ChangeEvent<HTMLInputElement>) => setEdit({ ...edit, [key]: e.target.value || null }),
@@ -210,7 +226,15 @@ function EditForm({ instance, onDone }: { instance: Instance; onDone: () => void
       }}
     >
       <div className="flex items-center gap-3 rounded-lg bg-raised p-3">
-        <InstanceIcon name={instance.name} url={instance.iconUrl} />
+        <button
+          type="button"
+          className="shrink-0 rounded-lg hover:opacity-80"
+          title={t("edit.icon.change")}
+          aria-label={t("edit.icon.change")}
+          onClick={() => icon.mutate(true)}
+        >
+          <InstanceIcon name={instance.name} url={iconState.url} size="size-12" />
+        </button>
         <div className="min-w-0 text-xs">
           <div className="text-muted">
             {t("edit.source")}: {t(`launcher.${instance.launcher}`)}
@@ -219,8 +243,22 @@ function EditForm({ instance, onDone }: { instance: Instance; onDone: () => void
             {instance.path}
           </div>
         </div>
+        <div className="ml-auto flex shrink-0 flex-col gap-1.5">
+          <Button onClick={() => icon.mutate(true)} disabled={icon.isPending}>
+            {t("edit.icon.change")}
+          </Button>
+          {iconState.custom && (
+            <button
+              type="button"
+              className="text-xs text-muted hover:text-fg"
+              onClick={() => icon.mutate(false)}
+            >
+              {t("edit.icon.reset")}
+            </button>
+          )}
+        </div>
         <Button
-          className="ml-auto shrink-0"
+          className="shrink-0"
           onClick={() => revealItemInDir(instance.path)}
           disabled={instance.missing}
         >
@@ -247,7 +285,10 @@ function EditForm({ instance, onDone }: { instance: Instance; onDone: () => void
           <span className="text-sm">{t("edit.loader")}</span>
           <select
             value={edit.loader ?? ""}
-            onChange={(e) => setEdit({ ...edit, loader: (e.target.value || null) as Loader | null })}
+            // Another loader's version number means nothing to this one.
+            onChange={(e) =>
+              setEdit({ ...edit, loader: (e.target.value || null) as Loader | null, loaderVersion: null })
+            }
             className={inputClass}
           >
             <option value="">{t("edit.loader.unknown")}</option>
@@ -260,7 +301,13 @@ function EditForm({ instance, onDone }: { instance: Instance; onDone: () => void
         </label>
         <label className="space-y-1">
           <span className="text-sm">{t("edit.loaderVersion")}</span>
-          <input {...field("loaderVersion")} disabled={edit.loader === "vanilla"} className={inputClass} />
+          <LoaderVersionField
+            loader={edit.loader}
+            mcVersion={edit.mcVersion}
+            value={edit.loaderVersion}
+            onChange={(loaderVersion) => setEdit({ ...edit, loaderVersion })}
+            input={field("loaderVersion")}
+          />
         </label>
       </div>
 
@@ -281,5 +328,60 @@ function EditForm({ instance, onDone }: { instance: Instance; onDone: () => void
         </Button>
       </div>
     </form>
+  );
+}
+
+/** The versions of `loader` made for `mcVersion`; a text box when they can't be listed. */
+function LoaderVersionField({
+  loader,
+  mcVersion,
+  value,
+  onChange,
+  input,
+}: {
+  loader: Loader | null;
+  mcVersion: string | null;
+  value: string | null;
+  onChange: (v: string | null) => void;
+  input: { value: string; onChange: (e: ChangeEvent<HTMLInputElement>) => void };
+}) {
+  // Wait for typing to stop before asking for the list.
+  const [mc, setMc] = useState(mcVersion);
+  useEffect(() => {
+    const id = setTimeout(() => setMc(mcVersion), 400);
+    return () => clearTimeout(id);
+  }, [mcVersion]);
+  const enabled = !!loader && loader !== "vanilla" && !!mc;
+  const list = useQuery({
+    queryKey: ["loaderVersions", loader, mc],
+    queryFn: () => api.listLoaderVersions(loader as Loader, mc as string),
+    enabled,
+    staleTime: 10 * 60_000,
+  });
+
+  if (loader === "vanilla") return <input disabled className={inputClass} />;
+  if (!enabled || list.isError || list.data?.length === 0)
+    return (
+      <input {...input} placeholder={enabled ? t("edit.loaderVersion.none") : ""} className={inputClass} />
+    );
+  const versions = list.data ?? [];
+  const known = value === null || versions.some((v) => v.version === value);
+  return (
+    <select
+      value={value ?? ""}
+      disabled={list.isPending}
+      onChange={(e) => onChange(e.target.value || null)}
+      className={inputClass}
+    >
+      <option value="">
+        {list.isPending ? t("edit.loaderVersion.loading") : t("edit.loaderVersion.latest")}
+      </option>
+      {!known && value && <option value={value}>{value}</option>}
+      {versions.map((v) => (
+        <option key={v.version} value={v.version}>
+          {v.stable ? v.version : t("edit.loaderVersion.beta", { version: v.version })}
+        </option>
+      ))}
+    </select>
   );
 }

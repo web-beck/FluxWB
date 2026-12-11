@@ -673,5 +673,12 @@
   "servers.name": "Name",
   "servers.address": "Address",
   "confirm.title": "Are you sure?",
-  "confirm.ok": "Continue"
+  "confirm.ok": "Continue",
+  "edit.icon.change": "Change icon",
+  "edit.icon.reset": "Use the launcher's icon",
+  "edit.icon.images": "Images",
+  "edit.loaderVersion.latest": "Newest stable",
+  "edit.loaderVersion.loading": "Loading…",
+  "edit.loaderVersion.none": "No versions found",
+  "edit.loaderVersion.beta": "{version} (beta)"
 }

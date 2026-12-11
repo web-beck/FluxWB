@@ -109,6 +109,8 @@ const MIGRATIONS: &[&str] = &[
     "ALTER TABLE instances ADD COLUMN options TEXT NOT NULL DEFAULT '{}';
      ALTER TABLE instances ADD COLUMN playtime INTEGER NOT NULL DEFAULT 0;
      ALTER TABLE instances ADD COLUMN last_played INTEGER;",
+    // An icon the user picked, as a data URL; it wins over the launcher's own icon.
+    "ALTER TABLE instances ADD COLUMN custom_icon TEXT;",
 ];
 
 pub fn open(path: &Path) -> AppResult<Connection> {

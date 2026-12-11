@@ -94,6 +94,8 @@ pub fn run() {
             instances::update_instance,
             instances::redetect_instance,
             instances::remove_instance,
+            instances::set_instance_icon,
+            launch::loader::list_loader_versions,
             instances::managed::create_instance,
             instances::managed::convert_instance,
             launch::prepare_instance,

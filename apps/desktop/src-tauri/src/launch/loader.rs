@@ -5,6 +5,7 @@
 use std::fs;
 use std::path::Path;
 
+use serde::Serialize;
 use serde_json::Value;
 
 use crate::error::{AppError, AppResult};
@@ -88,10 +89,117 @@ async fn install(
     Ok(id.to_string())
 }
 
+#[derive(Debug, PartialEq, Serialize)]
+pub struct LoaderVersion {
+    version: String,
+    stable: bool,
+}
+
+/// Fabric's and Quilt's list for one Minecraft version, newest first.
+fn from_meta(list: &Value) -> Vec<LoaderVersion> {
+    let items = list.as_array().map(Vec::as_slice).unwrap_or_default();
+    items
+        .iter()
+        .filter_map(|i| {
+            let version = i["loader"]["version"].as_str()?.to_string();
+            // Fabric's own flag only marks the newest release, so go by the name.
+            let stable = !["beta", "pre", "rc"].iter().any(|t| version.contains(t));
+            Some(LoaderVersion { version, stable })
+        })
+        .collect()
+}
+
+/// Forge's `{ "1.20.1": ["1.20.1-47.1.0", …] }`, oldest first, as this version's list newest first.
+fn from_forge(meta: &Value, mc: &str) -> Vec<LoaderVersion> {
+    let items = meta[mc].as_array().map(Vec::as_slice).unwrap_or_default();
+    items
+        .iter()
+        .rev()
+        .filter_map(|v| v.as_str()?.strip_prefix(&format!("{mc}-")))
+        .map(|v| LoaderVersion { version: v.to_string(), stable: true })
+        .collect()
+}
+
+/// NeoForge numbers its builds after the game: 1.21.4 → 21.4.x, 26.4 → 26.4.0.x.
+fn from_neoforge(meta: &Value, mc: &str) -> Vec<LoaderVersion> {
+    let prefix = match mc.strip_prefix("1.") {
+        Some(rest) => {
+            let mut parts = rest.split('.');
+            format!("{}.{}.", parts.next().unwrap_or_default(), parts.next().unwrap_or("0"))
+        }
+        None => format!("{mc}."),
+    };
+    let items = meta["versions"].as_array().map(Vec::as_slice).unwrap_or_default();
+    items
+        .iter()
+        .rev()
+        .filter_map(Value::as_str)
+        .filter(|v| v.starts_with(&prefix))
+        .map(|v| LoaderVersion { version: v.to_string(), stable: !v.contains("beta") })
+        .collect()
+}
+
+/// Every version of `loader` made for Minecraft `mc`, newest first.
+#[tauri::command]
+pub async fn list_loader_versions(loader: Loader, mc_version: String) -> AppResult<Vec<LoaderVersion>> {
+    let mc = mc_version.trim();
+    if mc.is_empty() || mc.contains(['/', '?', '#']) {
+        return Ok(Vec::new());
+    }
+    Ok(match loader {
+        Loader::Vanilla => Vec::new(),
+        Loader::Fabric | Loader::Quilt => {
+            let base = meta_base(loader).expect("fabric and quilt have meta servers");
+            from_meta(&http::json(CLIENT.get(format!("{base}/versions/loader/{mc}"))).await?)
+        }
+        Loader::Forge => from_forge(
+            &http::json(
+                CLIENT.get("https://files.minecraftforge.net/net/minecraftforge/forge/maven-metadata.json"),
+            )
+            .await?,
+            mc,
+        ),
+        Loader::NeoForge => from_neoforge(
+            &http::json(
+                CLIENT.get("https://maven.neoforged.net/api/maven/versions/releases/net/neoforged/neoforge"),
+            )
+            .await?,
+            mc,
+        ),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use serde_json::json;
+
+    #[test]
+    fn loader_version_lists_are_newest_first_and_for_the_right_game_version() {
+        let fabric = json!([{"loader": {"version": "0.17.3", "stable": true}}, {"loader": {"version": "0.17.2", "stable": false}}, {"loader": {"version": "0.17.0-pre.1"}}]);
+        assert_eq!(
+            from_meta(&fabric),
+            [
+                LoaderVersion { version: "0.17.3".into(), stable: true },
+                LoaderVersion { version: "0.17.2".into(), stable: true },
+                LoaderVersion { version: "0.17.0-pre.1".into(), stable: false }
+            ]
+        );
+        let quilt = json!([{"loader": {"version": "0.30.0-beta.1"}}]);
+        assert!(!from_meta(&quilt)[0].stable);
+        let forge = json!({"1.20.1": ["1.20.1-47.0.1", "1.20.1-47.1.0"], "1.20": ["1.20-46.0.1"]});
+        let f: Vec<_> = from_forge(&forge, "1.20.1").into_iter().map(|v| v.version).collect();
+        assert_eq!(f, ["47.1.0", "47.0.1"]);
+        let neo = json!({"versions": ["21.4.1", "21.4.2", "21.40.1", "21.1.5", "26.4.0.3-beta"]});
+        let n: Vec<_> = from_neoforge(&neo, "1.21.4").into_iter().map(|v| v.version).collect();
+        assert_eq!(n, ["21.4.2", "21.4.1"]);
+        assert_eq!(from_neoforge(&neo, "1.21.1")[0].version, "21.1.5");
+        assert!(from_neoforge(&neo, "1.21").is_empty(), "1.21 means 21.0.x, and there are none here");
+        assert_eq!(
+            from_neoforge(&neo, "26.4"),
+            [LoaderVersion { version: "26.4.0.3-beta".into(), stable: false }]
+        );
+    }
 
     #[test]
     fn picks_stable_fabric_and_non_beta_quilt() {

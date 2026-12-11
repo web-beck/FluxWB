@@ -82,6 +82,11 @@ export interface ServerStatus {
   latencyMs: number | null;
 }
 
+export interface LoaderVersion {
+  version: string;
+  stable: boolean;
+}
+
 export type QuickPlay = { type: "world"; folder: string } | { type: "server"; address: string };
 
 export type OnLaunch = "stay" | "minimize" | "hide";
@@ -151,6 +156,8 @@ export interface Instance extends InstanceMeta {
   /** Version/loader were set by hand; re-detecting resets this. */
   metaLocked: boolean;
   iconUrl: string | null;
+  /** The icon is one the user picked in FluxWB. */
+  customIcon: boolean;
   /** The folder no longer exists. */
   missing: boolean;
   /** Seconds played in FluxWB. */
@@ -781,6 +788,10 @@ export const api = {
   addInstance: (path: string) => invoke<Instance>("add_instance", { path }),
   updateInstance: (id: number, edit: InstanceEdit) => invoke<Instance>("update_instance", { id, edit }),
   redetectInstance: (id: number) => invoke<Instance>("redetect_instance", { id }),
+  /** An image file as the instance's icon, or null for the launcher's own. */
+  setInstanceIcon: (id: number, path: string | null) => invoke<Instance>("set_instance_icon", { id, path }),
+  listLoaderVersions: (loader: Loader, mcVersion: string) =>
+    invoke<LoaderVersion[]>("list_loader_versions", { loader, mcVersion }),
   /** Forgets the instance; never touches its files. */
   removeInstance: (id: number) => invoke<null>("remove_instance", { id }),
   getSettings: () => invoke<Settings>("get_settings"),

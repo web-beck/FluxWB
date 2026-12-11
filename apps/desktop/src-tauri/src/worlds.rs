@@ -82,6 +82,10 @@ pub fn backups_root(data: &DataDir) -> PathBuf {
     data.current.join("backups")
 }
 
+/// Limits for unpacking a world zip, against zip bombs. Real worlds stay far below these.
+const MAX_WORLD_BYTES: u64 = 32 * 1024 * 1024 * 1024;
+const MAX_WORLD_FILES: usize = 500_000;
+
 fn backup_dir(app: &AppHandle, instance_id: i64, folder: &str) -> AppResult<PathBuf> {
     util::child(&backups_root(&app.state::<DataDir>()).join(instance_id.to_string()), folder)
 }
@@ -285,7 +289,11 @@ fn unzip_world(zip_path: &Path, dest: &Path, job: Option<&Job>) -> AppResult<()>
         .min_by_key(|p| p.len())
         .ok_or_else(|| AppError::Invalid("That zip has no Minecraft world in it (no level.dat)".into()))?
         .to_string();
+    if zip.len() > MAX_WORLD_FILES {
+        return Err(AppError::Invalid("That zip has too many files to be a world".into()));
+    }
     let tmp = PathBuf::from(format!("{}.fluxwb-part", dest.display()));
+    let mut budget = MAX_WORLD_BYTES;
     let result = (|| {
         for i in 0..zip.len() {
             let mut entry = zip.by_index(i).map_err(zip_err)?;
@@ -300,7 +308,10 @@ fn unzip_world(zip_path: &Path, dest: &Path, job: Option<&Job>) -> AppResult<()>
             }
             let out = util::join_rel(&tmp, &rel)?;
             fs::create_dir_all(out.parent().expect("has a parent"))?;
-            io::copy(&mut entry, &mut File::create(out)?)?;
+            if entry.size() > budget {
+                return Err(AppError::Invalid("That zip unpacks to more than a world could be".into()));
+            }
+            budget -= io::copy(&mut (&mut entry).take(budget), &mut File::create(out)?)?;
         }
         AppResult::Ok(())
     })();

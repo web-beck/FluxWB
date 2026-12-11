@@ -9,8 +9,10 @@ use flate2::write::GzEncoder;
 
 use crate::error::{AppError, AppResult};
 
-/// Most a gzipped NBT file may unpack to.
-const MAX_BYTES: u64 = 64 * 1024 * 1024;
+/// Most a gzipped NBT file may unpack to; level.dat and servers.dat are a few KB.
+const MAX_BYTES: u64 = 16 * 1024 * 1024;
+/// Most tags one file may hold, so a small file can't expand into a huge tree in memory.
+const MAX_TAGS: usize = 1_000_000;
 // Vanilla allows 512, but real level.dat and servers.dat are a few levels deep; this keeps
 // recursion well inside a small thread stack.
 const MAX_DEPTH: usize = 128;
@@ -111,6 +113,7 @@ fn bad() -> AppError {
 
 struct Reader<'a> {
     buf: &'a [u8],
+    tags: usize,
 }
 
 impl Reader<'_> {
@@ -143,7 +146,8 @@ impl Reader<'_> {
     }
 
     fn payload(&mut self, id: u8, depth: usize) -> AppResult<Tag> {
-        if depth > MAX_DEPTH {
+        self.tags += 1;
+        if depth > MAX_DEPTH || self.tags > MAX_TAGS {
             return Err(bad());
         }
         Ok(match id {
@@ -200,7 +204,7 @@ pub fn read(bytes: &[u8]) -> AppResult<Tag> {
     } else {
         bytes
     };
-    let mut r = Reader { buf: bytes };
+    let mut r = Reader { buf: bytes, tags: 0 };
     if r.u8()? != 10 {
         return Err(bad());
     }
@@ -352,5 +356,11 @@ mod tests {
             deep.extend([10, 0, 0]);
         }
         assert!(read(&deep).is_err(), "too deep");
+        // A list of 2M bytes is 2 MB on disk but 2M tags in memory.
+        let mut wide = vec![10, 0, 0, 9, 0, 1, b'a', 1];
+        wide.extend(2_000_000i32.to_be_bytes());
+        wide.extend(vec![0u8; 2_000_000]);
+        wide.push(0);
+        assert!(read(&wide).is_err(), "too many tags");
     }
 }
