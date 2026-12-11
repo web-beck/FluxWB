@@ -143,7 +143,9 @@ fn from_neoforge(meta: &Value, mc: &str) -> Vec<LoaderVersion> {
 #[tauri::command]
 pub async fn list_loader_versions(loader: Loader, mc_version: String) -> AppResult<Vec<LoaderVersion>> {
     let mc = mc_version.trim();
-    if mc.is_empty() || mc.contains(['/', '?', '#']) {
+    // It goes into a URL path: version-like characters only ("1.21.4", "25w14a", "1.21 Pre-Release 1").
+    let ok = |c: char| c.is_ascii_alphanumeric() || "._+- ".contains(c);
+    if mc.is_empty() || mc.contains("..") || !mc.chars().all(ok) {
         return Ok(Vec::new());
     }
     Ok(match loader {
