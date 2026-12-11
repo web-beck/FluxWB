@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ask, open as pickFile, save as pickSave } from "@tauri-apps/plugin-dialog";
+import { open as pickFile, save as pickSave } from "@tauri-apps/plugin-dialog";
+import { ask } from "../components/ConfirmDialog";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import * as skinview3d from "skinview3d";
 import { api, type SkinModel, type SkinEntry } from "../lib/api";

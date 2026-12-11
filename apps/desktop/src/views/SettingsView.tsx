@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ask, open } from "@tauri-apps/plugin-dialog";
+import { open } from "@tauri-apps/plugin-dialog";
+import { ask } from "../components/ConfirmDialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, type Channel, type SecretName, type Settings } from "../lib/api";
 import { t, type MessageKey } from "../lib/i18n";

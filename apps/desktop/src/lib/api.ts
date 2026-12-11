@@ -18,7 +18,71 @@ export interface Settings {
   colors: Partial<Record<ColorKey, string>>;
   /** Launch defaults every instance inherits. */
   launch: LaunchOptions;
+  worldBackups: BackupSettings;
 }
+
+export type BackupSchedule = "off" | "exit" | "daily";
+export interface BackupSettings {
+  schedule: BackupSchedule;
+  /** Scheduled backups kept per world. */
+  keep: number;
+}
+
+export interface World {
+  folder: string;
+  name: string;
+  gameMode: "survival" | "creative" | "adventure" | "spectator" | null;
+  hardcore: boolean;
+  /** Milliseconds since the epoch. */
+  lastPlayed: number | null;
+  version: string | null;
+  seed: string | null;
+  size: number;
+  icon: string | null;
+  backups: number;
+}
+
+export interface WorldBackup {
+  file: string;
+  /** Milliseconds since the epoch. */
+  createdAt: number;
+  auto: boolean;
+  size: number;
+}
+
+export interface Datapack {
+  file: string;
+  enabled: boolean;
+  description: string | null;
+  icon: string | null;
+}
+
+export interface Server {
+  name: string;
+  address: string;
+  icon: string | null;
+}
+
+export interface ServerEdit {
+  name: string;
+  address: string;
+  /** The row's place in the list as read; null for a new server. */
+  index: number | null;
+}
+
+export interface ServerStatus {
+  /** A string with § codes or a JSON text component. */
+  motd: unknown;
+  version: string | null;
+  protocol: number | null;
+  online: number | null;
+  max: number | null;
+  sample: string[];
+  favicon: string | null;
+  latencyMs: number | null;
+}
+
+export type QuickPlay = { type: "world"; folder: string } | { type: "server"; address: string };
 
 export type OnLaunch = "stay" | "minimize" | "hide";
 
@@ -626,8 +690,39 @@ export const api = {
   cloudRevokeSession: (id: string) => invoke<null>("cloud_revoke_session", { id }),
   cloudSignOut: () => invoke<null>("cloud_sign_out"),
   /** Downloads what's missing, then starts the game with the active account. */
-  launchInstance: (instanceId: number, jobId: string) =>
-    invoke<null>("launch_instance", { instanceId, jobId }),
+  launchInstance: (instanceId: number, jobId: string, quickPlay: QuickPlay | null = null) =>
+    invoke<null>("launch_instance", { instanceId, jobId, quickPlay }),
+  listWorlds: (instanceId: number) => invoke<World[]>("list_worlds", { instanceId }),
+  listBackups: (instanceId: number, folder: string) =>
+    invoke<WorldBackup[]>("list_backups", { instanceId, folder }),
+  backupWorld: (instanceId: number, folder: string, jobId: string) =>
+    invoke<null>("backup_world", { instanceId, folder, jobId }),
+  deleteBackup: (instanceId: number, folder: string, file: string) =>
+    invoke<null>("delete_backup", { instanceId, folder, file }),
+  restoreBackup: (instanceId: number, folder: string, file: string, jobId: string) =>
+    invoke<null>("restore_backup", { instanceId, folder, file, jobId }),
+  exportWorld: (instanceId: number, folder: string, path: string, jobId: string) =>
+    invoke<null>("export_world", { instanceId, folder, path, jobId }),
+  importWorld: (instanceId: number, path: string, jobId: string) =>
+    invoke<string>("import_world", { instanceId, path, jobId }),
+  duplicateWorld: (instanceId: number, folder: string) =>
+    invoke<string>("duplicate_world", { instanceId, folder }),
+  deleteWorld: (instanceId: number, folder: string) => invoke<null>("delete_world", { instanceId, folder }),
+  listDatapacks: (instanceId: number, folder: string) =>
+    invoke<Datapack[]>("list_datapacks", { instanceId, folder }),
+  setDatapackEnabled: (instanceId: number, folder: string, file: string, enabled: boolean) =>
+    invoke<null>("set_datapack_enabled", { instanceId, folder, file, enabled }),
+  removeDatapack: (instanceId: number, folder: string, file: string) =>
+    invoke<null>("remove_datapack", { instanceId, folder, file }),
+  addDatapacks: (instanceId: number, folder: string, paths: string[]) =>
+    invoke<null>("add_datapacks", { instanceId, folder, paths }),
+  searchDatapacks: (query: string, mcVersion: string | null, offset = 0) =>
+    invoke<Hit[]>("search_datapacks", { query, mcVersion, offset }),
+  installDatapack: (instanceId: number, folder: string, projectId: string, jobId: string) =>
+    invoke<string>("install_datapack", { instanceId, folder, projectId, jobId }),
+  listServers: (instanceId: number) => invoke<Server[]>("list_servers", { instanceId }),
+  saveServers: (instanceId: number, list: ServerEdit[]) => invoke<null>("save_servers", { instanceId, list }),
+  pingServer: (address: string) => invoke<ServerStatus>("ping_server", { address }),
   /** Development builds only: Minecraft's demo mode with no account, to test launching. */
   launchDemo: (instanceId: number, jobId: string) => invoke<null>("launch_demo", { instanceId, jobId }),
   stopInstance: (instanceId: number) => invoke<null>("stop_instance", { instanceId }),

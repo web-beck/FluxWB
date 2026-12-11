@@ -55,6 +55,7 @@ pub struct Settings {
     pub colors: BTreeMap<String, String>,
     /// Launch defaults every instance inherits unless it sets its own.
     pub launch: LaunchOptions,
+    pub world_backups: crate::worlds::BackupSettings,
 }
 
 /// The theme colors that can be overridden; each is the CSS variable `--<key>`.
@@ -76,6 +77,7 @@ impl Default for Settings {
             notify_updates: false,
             colors: BTreeMap::new(),
             launch: LaunchOptions::default(),
+            world_backups: Default::default(),
         }
     }
 }
@@ -92,6 +94,9 @@ impl Settings {
             return Err(AppError::Invalid("Prefer Modrinth or CurseForge".into()));
         }
         self.launch.validate()?;
+        if !(1..=100).contains(&self.world_backups.keep) {
+            return Err(AppError::Invalid("Keep 1–100 world backups".into()));
+        }
         // The values end up in CSS, so only plain #rrggbb colors for known keys.
         for (key, value) in &self.colors {
             if !COLOR_KEYS.contains(&key.as_str()) || !is_hex_color(value) {

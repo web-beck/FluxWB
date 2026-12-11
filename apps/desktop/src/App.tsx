@@ -10,6 +10,7 @@ import { InstanceDialogs } from "./components/InstanceDialogs";
 import { AddAccountDialog } from "./components/Accounts";
 import { CreateInstanceDialog } from "./components/CreateInstanceDialog";
 import { CrashDialog } from "./components/CrashDialog";
+import { ConfirmDialog } from "./components/ConfirmDialog";
 import { Button } from "./components/ui";
 import { SettingsView } from "./views/SettingsView";
 import { LogsView } from "./views/LogsView";
@@ -24,6 +25,8 @@ import { useGameEvents } from "./hooks/useGame";
 import { ConsoleView } from "./views/ConsoleView";
 import { SkinsView } from "./views/SkinsView";
 import { InstanceSettingsView } from "./views/InstanceSettingsView";
+import { ServersView } from "./views/ServersView";
+import { WorldsView } from "./views/WorldsView";
 
 export default function App() {
   const view = useUi((s) => s.view);
@@ -58,6 +61,8 @@ export default function App() {
   else if (view === "updates") content = <UpdatesView key={instance.id} instance={instance} />;
   else if (view === "history") content = <HistoryView key={instance.id} instance={instance} />;
   else if (view === "console") content = <ConsoleView key={instance.id} instance={instance} />;
+  else if (view === "worlds") content = <WorldsView key={instance.id} instance={instance} />;
+  else if (view === "servers") content = <ServersView key={instance.id} instance={instance} />;
   else if (view === "options") content = <InstanceSettingsView key={instance.id} instance={instance} />;
   else content = <SyncView key={instance.id} instance={instance} />;
 
@@ -73,6 +78,7 @@ export default function App() {
       <AddAccountDialog />
       <CreateInstanceDialog />
       <CrashDialog />
+      <ConfirmDialog />
     </div>
   );
 }

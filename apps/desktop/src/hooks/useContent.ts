@@ -20,6 +20,22 @@ export function useJobProgress(jobId: string | null) {
   return progress?.jobId === jobId ? progress : null;
 }
 
+/** Runs a long backend call with a fresh job id, exposing its live progress. */
+export function useJob() {
+  const [jobId, setJobId] = useState<string | null>(null);
+  const progress = useJobProgress(jobId);
+  const run = async <T>(f: (id: string) => Promise<T>) => {
+    const id = crypto.randomUUID();
+    setJobId(id);
+    try {
+      return await f(id);
+    } finally {
+      setJobId(null);
+    }
+  };
+  return { jobId, progress, run };
+}
+
 /** The instance's content, plus a refresh that re-asks the content sources. */
 export function useContent(instanceId: number) {
   const qc = useQueryClient();

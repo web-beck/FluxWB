@@ -14,10 +14,12 @@ mod links;
 mod logs;
 #[cfg(test)]
 mod mock_http;
+mod nbt;
 mod presets;
 mod problems;
 mod recommend;
 mod secrets;
+mod servers;
 mod settings;
 mod skins;
 mod snapshots;
@@ -26,6 +28,7 @@ mod sync;
 mod transfer;
 mod updates;
 mod util;
+mod worlds;
 
 use std::sync::Mutex;
 
@@ -156,6 +159,24 @@ pub fn run() {
             launch::stop_instance,
             launch::running_instances,
             jobs::cancel_job,
+            worlds::list_worlds,
+            worlds::list_backups,
+            worlds::backup_world,
+            worlds::delete_backup,
+            worlds::restore_backup,
+            worlds::export_world,
+            worlds::import_world,
+            worlds::duplicate_world,
+            worlds::delete_world,
+            worlds::list_datapacks,
+            worlds::set_datapack_enabled,
+            worlds::remove_datapack,
+            worlds::add_datapacks,
+            worlds::search_datapacks,
+            worlds::install_datapack,
+            servers::list_servers,
+            servers::save_servers,
+            servers::ping_server,
         ])
         .run(tauri::generate_context!())
         .expect("error while running FluxWB");

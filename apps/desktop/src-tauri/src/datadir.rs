@@ -97,9 +97,12 @@ pub fn move_data_dir(
         return Err(AppError::Invalid("FluxWB already uses that folder".into()));
     }
     copy_db(&db.0.lock().unwrap(), &target)?;
-    let snapshots = crate::snapshots::root(&dir);
-    if snapshots.is_dir() {
-        crate::util::copy_tree(&snapshots, &target.join("snapshots")).map_err(io)?;
+    for (from, name) in
+        [(crate::snapshots::root(&dir), "snapshots"), (crate::worlds::backups_root(&dir), "backups")]
+    {
+        if from.is_dir() {
+            crate::util::copy_tree(&from, &target.join(name)).map_err(io)?;
+        }
     }
     // FluxWB's own instances live in the data folder too: copy them and point the copied
     // database at their new home.

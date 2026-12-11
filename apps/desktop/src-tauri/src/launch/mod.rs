@@ -15,7 +15,7 @@ use std::process::{Child, Command, Stdio};
 use std::sync::{LazyLock, Mutex};
 use std::time::{Duration, Instant};
 
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use sha1::{Digest, Sha1};
 use tauri::{AppHandle, Emitter, Manager};
@@ -402,8 +402,13 @@ fn pipe(app: &AppHandle, instance_id: i64, stream: impl Read + Send + 'static, s
 /// Downloads what's missing (and the Fabric or Quilt loader) and starts the game with the
 /// active account.
 #[tauri::command]
-pub async fn launch_instance(app: AppHandle, instance_id: i64, job_id: String) -> AppResult<()> {
-    launch(app, instance_id, job_id, false).await
+pub async fn launch_instance(
+    app: AppHandle,
+    instance_id: i64,
+    job_id: String,
+    quick_play: Option<QuickPlay>,
+) -> AppResult<()> {
+    launch(app, instance_id, job_id, false, quick_play).await
 }
 
 /// Downloads an instance's game files, loader and Java ahead of time (e.g. right after
@@ -431,10 +436,52 @@ pub async fn launch_demo(app: AppHandle, instance_id: i64, job_id: String) -> Ap
     if !cfg!(debug_assertions) {
         return Err(AppError::Invalid("Demo test launches are only in development builds".into()));
     }
-    launch(app, instance_id, job_id, true).await
+    launch(app, instance_id, job_id, true, None).await
 }
 
-async fn launch(app: AppHandle, instance_id: i64, job_id: String, demo: bool) -> AppResult<()> {
+/// Where the game goes straight to once it starts.
+#[derive(Debug, Deserialize)]
+#[serde(tag = "type", rename_all = "camelCase")]
+pub enum QuickPlay {
+    /// A world folder in `saves/`.
+    World {
+        folder: String,
+    },
+    Server {
+        address: String,
+    },
+}
+
+/// The game arguments for `qp`. 1.20+ has Quick Play; older versions can only join a server.
+fn quick_play_args(qp: &QuickPlay, modern: bool) -> AppResult<Vec<String>> {
+    Ok(match qp {
+        QuickPlay::World { .. } if !modern => {
+            return Err(AppError::Invalid("Opening a world directly needs Minecraft 1.20 or newer".into()));
+        }
+        QuickPlay::World { folder } if util::is_plain_file_name(folder) => {
+            vec!["--quickPlaySingleplayer".into(), folder.clone()]
+        }
+        QuickPlay::World { folder } => {
+            return Err(AppError::Invalid(format!("'{folder}' isn't a world folder")));
+        }
+        QuickPlay::Server { address } => {
+            let (host, port) = crate::servers::split_address(address)?;
+            if modern {
+                vec!["--quickPlayMultiplayer".into(), format!("{host}:{port}")]
+            } else {
+                vec!["--server".into(), host, "--port".into(), port.to_string()]
+            }
+        }
+    })
+}
+
+async fn launch(
+    app: AppHandle,
+    instance_id: i64,
+    job_id: String,
+    demo: bool,
+    quick_play: Option<QuickPlay>,
+) -> AppResult<()> {
     if RUNNING.lock().unwrap().contains_key(&instance_id) {
         return Err(AppError::Invalid("This instance is already running".into()));
     }
@@ -474,6 +521,9 @@ async fn launch(app: AppHandle, instance_id: i64, job_id: String, demo: bool) ->
     vars.insert("auth_uuid", uuid);
     let mut args = meta::command_line(&v, Platform::current(), &vars, &jvm);
     args.extend(opts.game());
+    if let Some(qp) = &quick_play {
+        args.extend(quick_play_args(qp, crate::servers::has_quick_play(&v))?);
+    }
     if demo {
         args.push("--demo".into());
     }
@@ -586,6 +636,7 @@ async fn launch(app: AppHandle, instance_id: i64, job_id: String, demo: bool) ->
         }
         let exit_code = status.code();
         let _ = app2.emit("game-state", GameState { instance_id, running: false, exit_code, crash });
+        crate::worlds::backup_after_session(&app2, instance_id, started_at);
         if let Some(command) = opts.post_exit.filter(|c| !c.trim().is_empty()) {
             hook_env.insert("INST_EXIT_CODE".into(), status.code().unwrap_or(-1).to_string());
             let result = options::run_hook(&command, &game_dir, &hook_env, |line, stderr| {
@@ -625,6 +676,23 @@ pub fn running_instances() -> Vec<i64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn quick_play_arguments_fit_the_game_version() {
+        let world = QuickPlay::World { folder: "My World".into() };
+        let server = QuickPlay::Server { address: "play.example.net".into() };
+        assert_eq!(quick_play_args(&world, true).unwrap(), ["--quickPlaySingleplayer", "My World"]);
+        assert!(quick_play_args(&world, false).is_err());
+        assert!(quick_play_args(&QuickPlay::World { folder: "../x".into() }, true).is_err());
+        assert_eq!(
+            quick_play_args(&server, true).unwrap(),
+            ["--quickPlayMultiplayer", "play.example.net:25565"]
+        );
+        assert_eq!(
+            quick_play_args(&server, false).unwrap(),
+            ["--server", "play.example.net", "--port", "25565"]
+        );
+    }
 
     #[test]
     fn the_access_token_never_reaches_the_console() {

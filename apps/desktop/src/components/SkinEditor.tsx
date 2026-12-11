@@ -1,6 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ask } from "@tauri-apps/plugin-dialog";
+import { ask } from "./ConfirmDialog";
 import * as skinview3d from "skinview3d";
 import { Raycaster, Vector2, type Object3D } from "three";
 import {

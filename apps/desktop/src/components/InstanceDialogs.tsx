@@ -1,6 +1,7 @@
 import { useState, type ChangeEvent } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ask, open as openDialog } from "@tauri-apps/plugin-dialog";
+import { open as openDialog } from "@tauri-apps/plugin-dialog";
+import { ask } from "./ConfirmDialog";
 import { revealItemInDir } from "@tauri-apps/plugin-opener";
 import { api, LOADERS, type Instance, type InstanceEdit, type Loader } from "../lib/api";
 import { t } from "../lib/i18n";

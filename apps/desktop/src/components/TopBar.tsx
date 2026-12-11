@@ -5,7 +5,7 @@ import { Button, InstanceIcon } from "./ui";
 import { PlayButton } from "./PlayButton";
 import { formatPlaytime } from "../lib/time";
 
-const TABS: View[] = ["library", "updates", "sync", "history", "console", "options"];
+const TABS: View[] = ["library", "worlds", "servers", "updates", "sync", "history", "console", "options"];
 
 export function TopBar() {
   const view = useUi((s) => s.view);

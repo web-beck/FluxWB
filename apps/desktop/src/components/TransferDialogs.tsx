@@ -3,7 +3,7 @@ import { useMutation, useQueryClient } from "@tanstack/react-query";
 import { open, save } from "@tauri-apps/plugin-dialog";
 import { api, type ExportFormat, type ImportResult, type Instance } from "../lib/api";
 import { t } from "../lib/i18n";
-import { useJobProgress } from "../hooks/useContent";
+import { useJob } from "../hooks/useContent";
 import { useUi } from "../store";
 import { Button, ErrorText, Progress } from "./ui";
 import { Modal } from "./Modal";
@@ -14,21 +14,6 @@ const FORMATS: { id: ExportFormat; ext: string }[] = [
   { id: "text", ext: "txt" },
   { id: "csv", ext: "csv" },
 ];
-
-function useJob() {
-  const [jobId, setJobId] = useState<string | null>(null);
-  const progress = useJobProgress(jobId);
-  const run = async <T,>(f: (id: string) => Promise<T>) => {
-    const id = crypto.randomUUID();
-    setJobId(id);
-    try {
-      return await f(id);
-    } finally {
-      setJobId(null);
-    }
-  };
-  return { jobId, progress, run };
-}
 
 export function ExportDialog({
   instance,
