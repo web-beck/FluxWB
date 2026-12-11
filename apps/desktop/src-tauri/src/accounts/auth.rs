@@ -132,10 +132,9 @@ pub async fn refresh(ep: &Endpoints, client_id: &str, refresh_token: &str) -> Ap
 /// Only the error code and Microsoft's description: never echoes request data.
 fn oauth_failure(body: &str) -> AppError {
     match serde_json::from_str::<OAuthError>(body) {
-        Ok(e) if e.error == "unauthorized_client" || e.error == "invalid_client" => AppError::Invalid(
-            "Microsoft sign-in isn't set up correctly for FluxWB yet (the Azure app needs public client flows and Mojang's approval; see AUTH_SETUP.md)."
-                .into(),
-        ),
+        Ok(e) if e.error == "unauthorized_client" || e.error == "invalid_client" => {
+            AppError::Invalid("Microsoft sign-in isn't set up for FluxWB yet. Please try again later.".into())
+        }
         Ok(e) => AppError::Api(format!(
             "Microsoft sign-in failed: {}{}",
             e.error,
@@ -289,8 +288,7 @@ pub async fn minecraft_session(ep: &Endpoints, ms_access_token: &str) -> AppResu
     .await?;
     if status == 403 {
         return Err(AppError::Invalid(
-            "Minecraft refused this app. New Azure apps need Mojang's approval first (see AUTH_SETUP.md)."
-                .into(),
+            "Minecraft hasn't approved FluxWB's sign-in yet. Please try again later.".into(),
         ));
     }
     if status != 200 {

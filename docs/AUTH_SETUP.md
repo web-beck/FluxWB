@@ -17,7 +17,7 @@ No API permissions need adding: FluxWB asks for `XboxLive.signin offline_access`
 
 ## 2. Ask Mojang for Minecraft API access
 
-Apps registered after May 2023 must be reviewed before they can get a Minecraft access token. Submit the client ID through the form at <https://aka.ms/mce-reviewappid> and wait for approval. Until then, sign-in fails at the last step, and FluxWB says "Minecraft refused this app".
+Apps registered after May 2023 must be reviewed before they can get a Minecraft access token. Submit the client ID through the form at <https://aka.ms/mce-reviewappid> and wait for approval. Until then, sign-in fails at the last step, and FluxWB says "Minecraft hasn't approved FluxWB's sign-in yet".
 
 ## 3. Give FluxWB the client ID
 
@@ -43,12 +43,12 @@ If the refresh token stops working (expired, revoked, password changed), the acc
 
 ## Errors players may see
 
-| Message                      | Cause                                                                    |
-| ---------------------------- | ------------------------------------------------------------------------ |
-| No Xbox profile yet          | The Microsoft account never created an Xbox profile (XSTS `2148916233`). |
-| Child account                | Under 18 and not in a Microsoft family (`2148916238`).                   |
-| Not available in this region | Xbox Live isn't available there (`2148916235`).                          |
-| Adult verification needed    | South Korean accounts (`2148916236`/`2148916237`).                       |
-| Doesn't own Minecraft        | The entitlements list is empty.                                          |
-| No Minecraft profile yet     | Game Pass players who never opened the official launcher to pick a name. |
-| Minecraft refused this app   | The client ID isn't approved by Mojang yet (step 2).                     |
+| Message                                        | Cause                                                                    |
+| ---------------------------------------------- | ------------------------------------------------------------------------ |
+| No Xbox profile yet                            | The Microsoft account never created an Xbox profile (XSTS `2148916233`). |
+| Child account                                  | Under 18 and not in a Microsoft family (`2148916238`).                   |
+| Not available in this region                   | Xbox Live isn't available there (`2148916235`).                          |
+| Adult verification needed                      | South Korean accounts (`2148916236`/`2148916237`).                       |
+| Doesn't own Minecraft                          | The entitlements list is empty.                                          |
+| No Minecraft profile yet                       | Game Pass players who never opened the official launcher to pick a name. |
+| Minecraft hasn't approved FluxWB's sign-in yet | The client ID isn't approved by Mojang yet (step 2).                     |
