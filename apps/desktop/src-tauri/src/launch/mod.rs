@@ -2,6 +2,7 @@
 //! Mojang's servers into shared caches under `<data dir>/minecraft`, then the game
 //! process with its output streamed to the UI.
 
+pub mod crash;
 pub mod loader;
 pub mod meta;
 pub mod options;
@@ -352,6 +353,12 @@ async fn prepare(
 }
 
 static RUNNING: LazyLock<Mutex<HashMap<i64, Child>>> = LazyLock::new(Default::default);
+/// The last lines each running game printed, for the crash helper (errors before the log starts).
+static OUTPUT: LazyLock<Mutex<HashMap<i64, std::collections::VecDeque<String>>>> =
+    LazyLock::new(Default::default);
+const OUTPUT_LINES: usize = 3000;
+/// Instances the user stopped, so their exit isn't reported as a crash.
+static STOPPED: LazyLock<Mutex<HashSet<i64>>> = LazyLock::new(Default::default);
 
 #[derive(Clone, Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -367,6 +374,8 @@ struct GameState {
     instance_id: i64,
     running: bool,
     exit_code: Option<i32>,
+    /// What the crash helper found, when the game didn't close normally.
+    crash: Option<crash::Crash>,
 }
 
 /// Old versions print the session ("token:<access token>:<uuid>"); it never reaches the UI.
@@ -379,6 +388,12 @@ fn pipe(app: &AppHandle, instance_id: i64, stream: impl Read + Send + 'static, s
     std::thread::spawn(move || {
         for line in BufReader::new(stream).lines().map_while(Result::ok) {
             let line = redact(line, &secret);
+            if let Some(buf) = OUTPUT.lock().unwrap().get_mut(&instance_id) {
+                if buf.len() == OUTPUT_LINES {
+                    buf.pop_front();
+                }
+                buf.push_back(line.clone());
+            }
             let _ = app.emit("game-log", GameLine { instance_id, line, stderr });
         }
     });
@@ -423,11 +438,12 @@ async fn launch(app: AppHandle, instance_id: i64, job_id: String, demo: bool) ->
     if RUNNING.lock().unwrap().contains_key(&instance_id) {
         return Err(AppError::Invalid("This instance is already running".into()));
     }
-    let (game_dir, meta, opts) = db::with(&app, |c| {
+    let (game_dir, meta, opts, own_java) = db::with(&app, |c| {
         AppResult::Ok((
             instances::path_of(c, instance_id)?,
             instances::meta_of(c, instance_id)?,
             options::effective(c, instance_id)?,
+            instances::options_of(c, instance_id)?.java_path.is_some(),
         ))
     })?;
     let jvm = opts.jvm()?;
@@ -500,6 +516,7 @@ async fn launch(app: AppHandle, instance_id: i64, job_id: String, demo: bool) ->
         cmd.creation_flags(0x0800_0000); // CREATE_NO_WINDOW
     }
     let mut child = cmd.spawn().map_err(|e| AppError::Invalid(format!("Couldn't start Java: {e}")))?;
+    OUTPUT.lock().unwrap().insert(instance_id, Default::default());
     if let Some(out) = child.stdout.take() {
         pipe(&app, instance_id, out, false, secret.clone());
     }
@@ -507,13 +524,15 @@ async fn launch(app: AppHandle, instance_id: i64, job_id: String, demo: bool) ->
         pipe(&app, instance_id, err, true, secret.clone());
     }
     RUNNING.lock().unwrap().insert(instance_id, child);
+    STOPPED.lock().unwrap().remove(&instance_id);
     let started = Instant::now();
+    let started_at = std::time::SystemTime::now();
     // Never log the command line: it carries the access token.
     logs::info(format!("started Minecraft {} for instance {instance_id}", v.id));
     if let Err(e) = db::with(&app, |c| instances::played(c, instance_id, 0)) {
         logs::error(format!("couldn't record the game start: {e}"));
     }
-    let _ = app.emit("game-state", GameState { instance_id, running: true, exit_code: None });
+    let _ = app.emit("game-state", GameState { instance_id, running: true, exit_code: None, crash: None });
     let window = app.get_webview_window("main");
     match (&window, opts.on_launch) {
         (Some(w), Some(OnLaunch::Minimize)) => drop(w.minimize()),
@@ -542,7 +561,31 @@ async fn launch(app: AppHandle, instance_id: i64, job_id: String, demo: bool) ->
             let _ = w.show();
             let _ = w.set_focus();
         }
-        let _ = app2.emit("game-state", GameState { instance_id, running: false, exit_code: status.code() });
+        let crash = if STOPPED.lock().unwrap().remove(&instance_id) {
+            None
+        } else {
+            let ctx = crash::Context {
+                max_memory_mb: options::heap_mb(&jvm).unwrap_or(options::DEFAULT_MAX_MB),
+                heap_in_args: opts.jvm_args.as_deref().is_some_and(|a| a.contains("-Xmx")),
+                system_mb: options::system_memory_mb(),
+                instance_java: own_java,
+                custom_java: opts.java_path.is_some(),
+            };
+            // Give the output threads a moment to pass on the last lines.
+            std::thread::sleep(Duration::from_millis(300));
+            let output = OUTPUT.lock().unwrap().get(&instance_id).map(|b| Vec::from(b.clone()).join("\n"));
+            crash::collect(&game_dir, started_at, status.code(), output.as_deref().unwrap_or(""), &ctx)
+        };
+        OUTPUT.lock().unwrap().remove(&instance_id);
+        if let Some(c) = &crash {
+            logs::info(format!(
+                "instance {instance_id} crashed: {} ({} findings)",
+                c.summary,
+                c.findings.len()
+            ));
+        }
+        let exit_code = status.code();
+        let _ = app2.emit("game-state", GameState { instance_id, running: false, exit_code, crash });
         if let Some(command) = opts.post_exit.filter(|c| !c.trim().is_empty()) {
             hook_env.insert("INST_EXIT_CODE".into(), status.code().unwrap_or(-1).to_string());
             let result = options::run_hook(&command, &game_dir, &hook_env, |line, stderr| {
@@ -568,6 +611,7 @@ fn console(app: &AppHandle, instance_id: i64, line: String, stderr: bool) {
 #[tauri::command]
 pub fn stop_instance(instance_id: i64) -> AppResult<()> {
     if let Some(child) = RUNNING.lock().unwrap().get_mut(&instance_id) {
+        STOPPED.lock().unwrap().insert(instance_id);
         child.kill()?;
     }
     Ok(())

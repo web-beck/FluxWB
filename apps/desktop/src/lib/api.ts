@@ -21,6 +21,23 @@ export interface Settings {
 }
 
 export type OnLaunch = "stay" | "minimize" | "hide";
+
+/** A fix the crash helper can apply in one click. */
+export type CrashFix =
+  { type: "installMod"; slug: string } | { type: "setMemory"; mb: number } | { type: "autoJava" };
+export interface CrashFinding {
+  kind: "missing" | "version" | "java" | "memory" | "jvm" | "mixin" | "suspect" | "native";
+  title: string;
+  detail: string;
+  fix: CrashFix | null;
+}
+export interface Crash {
+  summary: string;
+  exitCode: number | null;
+  /** The crash report (or JVM crash log) written in that session. */
+  report: string | null;
+  findings: CrashFinding[];
+}
 /** Unset (null) fields inherit: an instance's from the global defaults, the defaults from FluxWB's own. */
 export interface LaunchOptions {
   javaPath: string | null;

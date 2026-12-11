@@ -14,6 +14,7 @@ const levelClass = (line: string, stderr: boolean) =>
 /** The game's live output: search, follow the end, copy. */
 export function ConsoleView({ instance }: { instance: Instance }) {
   const lines = useGame((s) => s.logs[instance.id]);
+  const crashed = useGame((s) => Boolean(s.crashes[instance.id]));
   const [query, setQuery] = useState("");
   const [follow, setFollow] = useState(true);
   const [copied, setCopied] = useState(false);
@@ -29,6 +30,14 @@ export function ConsoleView({ instance }: { instance: Instance }) {
 
   return (
     <div className="flex h-full flex-col">
+      {crashed && (
+        <div className="flex items-center gap-3 border-b border-line bg-raised px-6 py-2 text-sm">
+          <span className="text-danger">{t("crash.banner")}</span>
+          <Button className="ml-auto" onClick={() => useGame.setState({ crashOpen: instance.id })}>
+            {t("crash.open")}
+          </Button>
+        </div>
+      )}
       <div className="flex items-center gap-3 border-b border-line px-6 py-3">
         <input
           type="search"

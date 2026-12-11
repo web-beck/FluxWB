@@ -121,6 +121,21 @@ impl LaunchOptions {
     }
 }
 
+/// The heap the JVM gets from these arguments: the last -Xmx wins. In MB.
+pub fn heap_mb(jvm: &[String]) -> Option<u32> {
+    let v = jvm.iter().rev().find_map(|a| a.strip_prefix("-Xmx"))?.to_ascii_lowercase();
+    let (n, unit) = v.split_at(v.find(|c: char| !c.is_ascii_digit()).unwrap_or(v.len()));
+    let n: u64 = n.parse().ok()?;
+    let mb = match unit {
+        "g" => n * 1024,
+        "m" => n,
+        "k" => n / 1024,
+        "" => n / (1024 * 1024),
+        _ => return None,
+    };
+    u32::try_from(mb).ok()
+}
+
 /// Splits a command line on spaces, keeping "double" or 'single' quoted parts together.
 pub fn split_args(s: &str) -> AppResult<Vec<String>> {
     let mut out = Vec::new();
@@ -261,6 +276,14 @@ mod tests {
         let small =
             LaunchOptions { min_memory_mb: Some(1024), max_memory_mb: Some(768), ..Default::default() };
         assert_eq!(small.jvm().unwrap()[0], "-Xms768M");
+    }
+
+    #[test]
+    fn heap_from_args() {
+        let args = |s: &str| s.split(' ').map(String::from).collect::<Vec<_>>();
+        assert_eq!(heap_mb(&args("-Xms512M -Xmx2048M -Xmx4G")), Some(4096));
+        assert_eq!(heap_mb(&args("-Xmx32m")), Some(32));
+        assert_eq!(heap_mb(&args("-Dx=1")), None);
     }
 
     #[test]

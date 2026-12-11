@@ -9,6 +9,7 @@ import { TopBar } from "./components/TopBar";
 import { InstanceDialogs } from "./components/InstanceDialogs";
 import { AddAccountDialog } from "./components/Accounts";
 import { CreateInstanceDialog } from "./components/CreateInstanceDialog";
+import { CrashDialog } from "./components/CrashDialog";
 import { Button } from "./components/ui";
 import { SettingsView } from "./views/SettingsView";
 import { LogsView } from "./views/LogsView";
@@ -71,6 +72,7 @@ export default function App() {
       <InstanceDialogs />
       <AddAccountDialog />
       <CreateInstanceDialog />
+      <CrashDialog />
     </div>
   );
 }
