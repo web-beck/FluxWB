@@ -226,16 +226,26 @@ pub fn cloud_account(db: State<Db>) -> AppResult<Option<CloudUser>> {
     stored_user(&db.0.lock().unwrap())
 }
 
+/// The website's sign-in page for this app. A known sign-in method skips the website's picker
+/// (e.g. Microsoft, right after adding a Minecraft account with it).
+fn login_url(base: &str, port: u16, state: &str, challenge: &str, provider: Option<&str>) -> String {
+    // state and challenge are base64url, so they need no further escaping.
+    let mut url = format!("{base}/login?port={port}&state={state}&challenge={challenge}");
+    if let Some(p) = provider.filter(|p| ["microsoft", "google", "discord"].contains(p)) {
+        url.push_str(&format!("&provider={p}"));
+    }
+    url
+}
+
 /// Signs in through the browser and the FluxWB website. Cancel with the job.
 #[tauri::command]
-pub async fn cloud_sign_in(app: AppHandle, job_id: String) -> AppResult<CloudUser> {
+pub async fn cloud_sign_in(app: AppHandle, job_id: String, provider: Option<String>) -> AppResult<CloudUser> {
     let job = Job::start(&app, job_id);
     let listener = TcpListener::bind("127.0.0.1:0").await?;
     let port = listener.local_addr()?.port();
     let (verifier, state) = (random(32)?, random(24)?);
     let base = api_base();
-    // Both values are base64url, so they need no further escaping.
-    let url = format!("{base}/login?port={port}&state={state}&challenge={}", challenge(&verifier));
+    let url = login_url(&base, port, &state, &challenge(&verifier), provider.as_deref());
     app.opener()
         .open_url(url, None::<&str>)
         .map_err(|e| AppError::Invalid(format!("Couldn't open your browser: {e}")))?;
@@ -291,6 +301,13 @@ pub async fn cloud_sign_out(app: AppHandle) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn login_url_names_only_known_providers() {
+        assert_eq!(login_url("https://x", 5, "s", "c", None), "https://x/login?port=5&state=s&challenge=c");
+        assert!(login_url("https://x", 5, "s", "c", Some("microsoft")).ends_with("&provider=microsoft"));
+        assert!(!login_url("https://x", 5, "s", "c", Some("evil&x=1")).contains("provider"));
+    }
     use crate::mock_http;
     use serde_json::Value;
 

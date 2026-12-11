@@ -145,6 +145,8 @@ export function AddAccountDialog() {
   const isOpen = dialog === "account";
   const [jobId, setJobId] = useState<string | null>(null);
   const [code, setCode] = useState<LoginCode | null>(null);
+  // After a Minecraft sign-in, the same Microsoft account also signs in to (or creates) FluxWB.
+  const [cloudStep, setCloudStep] = useState(false);
 
   useEffect(() => {
     if (!jobId) return;
@@ -163,8 +165,22 @@ export function AddAccountDialog() {
       setJobId(id);
       return api.addAccount(id);
     },
-    onSuccess: () => {
+    onSuccess: async () => {
       void qc.invalidateQueries({ queryKey: accountsKey });
+      if (await api.cloudAccount().catch(() => null)) return close();
+      setCloudStep(true);
+      cloud.mutate();
+    },
+    onSettled: () => setJobId(null),
+  });
+  const cloud = useMutation({
+    mutationFn: async () => {
+      const id = crypto.randomUUID();
+      setJobId(id);
+      return api.cloudSignIn(id, "microsoft");
+    },
+    onSuccess: () => {
+      void qc.invalidateQueries({ queryKey: ["cloudAccount"] });
       close();
     },
     onSettled: () => setJobId(null),
@@ -172,7 +188,9 @@ export function AddAccountDialog() {
   const close = () => {
     if (jobId) void api.cancelJob(jobId);
     setCode(null);
+    setCloudStep(false);
     add.reset();
+    cloud.reset();
     openDialog(null);
   };
   const cancelled = add.error && String(add.error).includes("Cancelled");
@@ -180,7 +198,17 @@ export function AddAccountDialog() {
   return (
     <Modal open={isOpen} onClose={close} title={t("accounts.add")}>
       <div className="space-y-3 text-sm">
-        {!add.isPending && !code && <p className="text-muted">{t("accounts.add.intro")}</p>}
+        {cloudStep && (
+          <div className="space-y-2">
+            <p className="font-medium">{t("accounts.cloud.added")}</p>
+            <p className="text-muted">{t("accounts.cloud.step")}</p>
+            {cloud.isPending && <p className="text-xs text-muted">{t("accounts.cloud.waiting")}</p>}
+            {cloud.error && !String(cloud.error).includes("Cancelled") && (
+              <ErrorText>{String(cloud.error)}</ErrorText>
+            )}
+          </div>
+        )}
+        {!cloudStep && !add.isPending && !code && <p className="text-muted">{t("accounts.add.intro")}</p>}
         {add.isPending && !code && <p className="text-muted">{t("accounts.add.starting")}</p>}
         {code && add.isPending && (
           <div className="space-y-3 text-center">
@@ -200,14 +228,21 @@ export function AddAccountDialog() {
         )}
         {add.error && !cancelled && <ErrorText>{String(add.error)}</ErrorText>}
         <div className="flex justify-end gap-2">
-          <Button onClick={close}>{t("action.cancel")}</Button>
-          {!add.isPending && (
+          <Button onClick={close}>{t(cloudStep ? "accounts.cloud.skip" : "action.cancel")}</Button>
+          {cloudStep && !cloud.isPending && (
+            <Button variant="primary" onClick={() => cloud.mutate()}>
+              {t("accounts.cloud.retry")}
+            </Button>
+          )}
+          {!cloudStep && !add.isPending && (
             <Button variant="primary" onClick={() => add.mutate()}>
               {t("accounts.signIn")}
             </Button>
           )}
         </div>
-        <p className="text-[11px] text-muted">{t("accounts.add.private")}</p>
+        <p className="text-[11px] text-muted">
+          {t(cloudStep ? "accounts.cloud.private" : "accounts.add.private")}
+        </p>
       </div>
     </Modal>
   );

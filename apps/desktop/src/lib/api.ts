@@ -619,7 +619,9 @@ export const api = {
   /** From this computer only, so it works offline. */
   cloudAccount: () => invoke<CloudUser | null>("cloud_account"),
   /** Opens the browser; resolves when sign-in finishes there. Cancel with the job. */
-  cloudSignIn: (jobId: string) => invoke<CloudUser>("cloud_sign_in", { jobId }),
+  /** `provider` goes straight to that sign-in method on the website. */
+  cloudSignIn: (jobId: string, provider: "microsoft" | null = null) =>
+    invoke<CloudUser>("cloud_sign_in", { jobId, provider }),
   cloudSessions: () => invoke<CloudSession[]>("cloud_sessions"),
   cloudRevokeSession: (id: string) => invoke<null>("cloud_revoke_session", { id }),
   cloudSignOut: () => invoke<null>("cloud_sign_out"),
