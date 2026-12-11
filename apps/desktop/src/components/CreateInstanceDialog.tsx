@@ -278,7 +278,7 @@ function Create({ first }: { first: boolean }) {
             <Button
               onClick={() =>
                 void pickFile({
-                  filters: [{ name: t("export.format.mrpack"), extensions: ["mrpack"] }],
+                  filters: [{ name: t("import.modpacks"), extensions: ["mrpack", "zip"] }],
                 }).then((f) => typeof f === "string" && setFile(f))
               }
             >

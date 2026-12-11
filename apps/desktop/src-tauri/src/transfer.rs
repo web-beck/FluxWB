@@ -1,5 +1,5 @@
 //! Exporting an instance's content (`.mrpack`, JSON, text or CSV) and importing `.mrpack`
-//! modpacks into an instance or a new folder.
+//! and CurseForge `.zip` modpacks into an instance or a new folder.
 
 use std::collections::{BTreeMap, HashMap};
 use std::fs;
@@ -20,7 +20,7 @@ use crate::http::Expect;
 use crate::instances::{self, Launcher, Loader, Meta};
 use crate::jobs::Job;
 use crate::snapshots::{Entry, Recorder};
-use crate::sources::modrinth;
+use crate::sources::{curseforge, modrinth};
 use crate::{settings, sync, util};
 
 /// Hosts a `.mrpack` may download from (Modrinth's format rules).
@@ -281,9 +281,9 @@ pub async fn export_instance(
 
 /// Override entries in unpack order (`overrides/` then `client-overrides/`, which wins),
 /// as (entry name, instance-relative path). Paths that try to leave the folder are dropped.
-fn override_entries(names: &[String]) -> Vec<(String, String)> {
+fn override_entries(names: &[String], prefixes: &[String]) -> Vec<(String, String)> {
     let mut out = Vec::new();
-    for prefix in ["overrides/", "client-overrides/"] {
+    for prefix in prefixes {
         for name in names {
             if let Some(rel) = name.strip_prefix(prefix)
                 && !rel.is_empty()
@@ -342,7 +342,148 @@ fn place(
     db::with(app, |c| rec.record(c, entry))
 }
 
-/// Installs a `.mrpack` into an instance (`into`) or a new folder (`new_dir`, which must
+// ---- CurseForge modpacks (.zip with a manifest.json) ----
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CfManifest {
+    minecraft: CfMinecraft,
+    #[serde(default)]
+    manifest_type: String,
+    name: String,
+    #[serde(default)]
+    version: String,
+    #[serde(default)]
+    files: Vec<CfFile>,
+    #[serde(default = "default_overrides")]
+    overrides: String,
+}
+
+fn default_overrides() -> String {
+    "overrides".into()
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct CfMinecraft {
+    version: String,
+    #[serde(default)]
+    mod_loaders: Vec<CfLoader>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CfLoader {
+    id: String,
+    #[serde(default)]
+    primary: bool,
+}
+
+#[derive(Debug, Deserialize)]
+struct CfFile {
+    #[serde(rename = "projectID")]
+    project_id: u64,
+    #[serde(rename = "fileID")]
+    file_id: u64,
+    #[serde(default = "yes")]
+    required: bool,
+}
+
+fn yes() -> bool {
+    true
+}
+
+/// The manifest's Minecraft version and loader, as `.mrpack` dependencies
+/// ("forge-47.2.0" → forge: 47.2.0).
+fn cf_dependencies(m: &CfMinecraft) -> BTreeMap<String, String> {
+    let mut deps = BTreeMap::from([("minecraft".to_string(), m.version.clone())]);
+    let loader = m.mod_loaders.iter().find(|l| l.primary).or(m.mod_loaders.first());
+    if let Some((name, version)) = loader.and_then(|l| l.id.split_once('-')) {
+        let key = match name {
+            "fabric" => "fabric-loader",
+            "quilt" => "quilt-loader",
+            "neoforge" => "neoforge",
+            "forge" => "forge",
+            _ => return deps,
+        };
+        deps.insert(key.into(), version.into());
+    }
+    deps
+}
+
+/// CurseForge serves files from its CDN; only those links are downloaded.
+fn curseforge_url(url: &str) -> bool {
+    reqwest::Url::parse(url).is_ok_and(|u| {
+        u.scheme() == "https"
+            && u.host_str().is_some_and(|h| h == "forgecdn.net" || h.ends_with(".forgecdn.net"))
+    })
+}
+
+/// Reads a CurseForge manifest and looks its files up, giving the same index a `.mrpack`
+/// has, plus the files that can't be downloaded here.
+async fn read_curseforge(manifest: &[u8]) -> AppResult<(Index, String, Vec<Failure>)> {
+    let m: CfManifest = serde_json::from_slice(manifest)
+        .map_err(|_| AppError::Invalid("This CurseForge modpack's manifest.json is damaged".into()))?;
+    if m.manifest_type != "minecraftModpack" {
+        return Err(AppError::Invalid("This isn't a CurseForge Minecraft modpack".into()));
+    }
+    if !curseforge::has_key() {
+        return Err(AppError::Invalid(
+            "Importing CurseForge modpacks needs a CurseForge API key. Add one in Settings.".into(),
+        ));
+    }
+    let wanted: Vec<&CfFile> = m.files.iter().filter(|f| f.required).collect();
+    if wanted.len() > MAX_FILES {
+        return Err(AppError::Invalid("This modpack is too large to import".into()));
+    }
+    let mut found = Vec::new();
+    for chunk in wanted.chunks(500) {
+        found.extend(curseforge::files_by_id(&chunk.iter().map(|f| f.file_id).collect::<Vec<_>>()).await?);
+    }
+    let mods = curseforge::mods(&found.iter().map(|f| f.mod_id).collect::<Vec<_>>()).await?;
+    let mut failed = Vec::new();
+    let mut files = Vec::new();
+    for want in &wanted {
+        let Some(f) = found.iter().find(|f| f.id == want.file_id) else {
+            failed.push(Failure {
+                file_name: format!("CurseForge project {} file {}", want.project_id, want.file_id),
+                error: "Not found on CurseForge any more".into(),
+            });
+            continue;
+        };
+        let project = mods.iter().find(|p| p.id == f.mod_id);
+        let kind = curseforge::kind_of(project.and_then(|p| p.class_id)).unwrap_or(Kind::Mod);
+        let url = f.download_url.as_deref().filter(|u| curseforge_url(u));
+        match (url, util::is_plain_file_name(&f.file_name)) {
+            (Some(url), true) => files.push(PackFile {
+                path: format!("{}/{}", kind.dir(), f.file_name),
+                hashes: f.sha1().map(|h| BTreeMap::from([("sha1".to_string(), h)])).unwrap_or_default(),
+                env: None,
+                downloads: vec![url.to_string()],
+                file_size: f.file_length,
+            }),
+            (None, _) => failed.push(Failure {
+                file_name: f.file_name.clone(),
+                error: format!(
+                    "Its author only allows downloads on CurseForge. Get it from {} and drop it on the Library.",
+                    project.map_or_else(|| "CurseForge".to_string(), |p| p.website())
+                ),
+            }),
+            (_, false) => failed.push(Failure { file_name: f.file_name.clone(), error: "Unsafe file name".into() }),
+        }
+    }
+    let index = Index {
+        format_version: 1,
+        game: "minecraft".into(),
+        version_id: m.version.clone(),
+        name: m.name.clone(),
+        summary: None,
+        files,
+        dependencies: cf_dependencies(&m.minecraft),
+    };
+    Ok((index, format!("{}/", m.overrides.trim_end_matches('/')), failed))
+}
+
+/// Installs a modpack (a `.mrpack`, or a CurseForge `.zip`) into an instance (`into`) or a new folder (`new_dir`, which must
 /// be empty), downloading its files and unpacking its overrides. Every path is checked
 /// to stay inside the instance; files it replaces go into a snapshot.
 #[tauri::command]
@@ -355,7 +496,21 @@ pub async fn import_mrpack(
 ) -> AppResult<ImportResult> {
     let job = Job::start(&app, job_id);
     let mut zip = ZipArchive::new(Cursor::new(fs::read(&file)?)).map_err(zip_err)?;
-    let index = read_index(&mut zip)?;
+    let (index, overrides, mut failed, curse) = if zip.index_for_name("modrinth.index.json").is_some() {
+        (
+            read_index(&mut zip)?,
+            vec!["overrides/".to_string(), "client-overrides/".to_string()],
+            Vec::new(),
+            false,
+        )
+    } else if zip.index_for_name("manifest.json").is_some() {
+        let mut buf = Vec::new();
+        zip.by_name("manifest.json").map_err(zip_err)?.take(INDEX_LIMIT).read_to_end(&mut buf)?;
+        let (index, overrides, failed) = read_curseforge(&buf).await?;
+        (index, vec![overrides], failed, true)
+    } else {
+        return Err(AppError::Invalid("That isn't a Modrinth (.mrpack) or CurseForge (.zip) modpack".into()));
+    };
     let declared: u64 = index.files.iter().map(|f| f.file_size).fold(0, u64::saturating_add);
     if index.files.len() > MAX_FILES || declared > DOWNLOADS_LIMIT {
         return Err(AppError::Invalid("This modpack is too large to import".into()));
@@ -403,7 +558,6 @@ pub async fn import_mrpack(
     util::ensure_minecraft_closed(&root)?;
 
     let concurrency = db::with(&app, settings::load)?.download_concurrency;
-    let mut failed = Vec::new();
     let mut fetches = Vec::new();
     let mut rels = Vec::new();
     for f in index
@@ -416,7 +570,7 @@ pub async fn import_mrpack(
             let url = f
                 .downloads
                 .iter()
-                .find(|u| allowed_url(u))
+                .find(|u| allowed_url(u) || (curse && curseforge_url(u)))
                 .ok_or_else(|| AppError::Invalid("No download from an allowed site".into()))?;
             let (sha1, sha512) = (f.hashes.get("sha1").cloned(), f.hashes.get("sha512").cloned());
             if sha1.is_none() && sha512.is_none() {
@@ -461,7 +615,7 @@ pub async fn import_mrpack(
     }
 
     let names: Vec<String> = zip.file_names().filter_map(|n| Some(n.ok()?.into_owned())).collect();
-    let entries = override_entries(&names);
+    let entries = override_entries(&names, &overrides);
     let mut budget = OVERRIDES_LIMIT;
     for (n, (name, rel)) in entries.iter().enumerate() {
         job.check()?;
@@ -591,7 +745,7 @@ mod tests {
         ]
         .map(String::from)
         .into();
-        let got = override_entries(&names);
+        let got = override_entries(&names, &["overrides/".into(), "client-overrides/".into()]);
         assert_eq!(
             got,
             [
@@ -599,6 +753,30 @@ mod tests {
                 ("client-overrides/config/a.json".to_string(), "config/a.json".to_string()),
             ]
         );
+    }
+
+    #[test]
+    fn curseforge_manifest_becomes_pack_dependencies() {
+        let m: CfManifest = serde_json::from_str(
+            r#"{"minecraft":{"version":"1.20.1","modLoaders":[{"id":"forge-47.2.0","primary":true}]},
+                "manifestType":"minecraftModpack","manifestVersion":1,"name":"Pack","version":"1.0",
+                "files":[{"projectID":1,"fileID":2,"required":true},{"projectID":3,"fileID":4,"required":false},{"projectID":5,"fileID":6}]}"#,
+        )
+        .unwrap();
+        assert_eq!(m.overrides, "overrides");
+        assert_eq!(m.files.iter().filter(|f| f.required).count(), 2);
+        let deps = cf_dependencies(&m.minecraft);
+        assert_eq!(deps.get("minecraft").map(String::as_str), Some("1.20.1"));
+        assert_eq!(deps.get("forge").map(String::as_str), Some("47.2.0"));
+        let fabric = CfMinecraft {
+            version: "1.21.1".into(),
+            mod_loaders: vec![CfLoader { id: "fabric-0.16.5".into(), primary: false }],
+        };
+        assert_eq!(cf_dependencies(&fabric).get("fabric-loader").map(String::as_str), Some("0.16.5"));
+        assert!(curseforge_url("https://edge.forgecdn.net/files/1/2/a.jar"));
+        assert!(curseforge_url("https://mediafilez.forgecdn.net/files/1/2/a.jar"));
+        assert!(!curseforge_url("http://edge.forgecdn.net/files/a.jar"));
+        assert!(!curseforge_url("https://evilforgecdn.net/a.jar"));
     }
 
     #[test]

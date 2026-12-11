@@ -122,7 +122,7 @@ export function ImportDialog({
   const { jobId, progress, run } = useJob();
 
   const pick = async () => {
-    const f = await open({ filters: [{ name: t("export.format.mrpack"), extensions: ["mrpack"] }] });
+    const f = await open({ filters: [{ name: t("import.modpacks"), extensions: ["mrpack", "zip"] }] });
     if (typeof f === "string") setFile(f);
   };
   const imp = useMutation({
