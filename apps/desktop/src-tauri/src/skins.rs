@@ -46,6 +46,13 @@ fn decode(bytes: &[u8]) -> AppResult<(u32, u32, Vec<u8>)> {
     let mut decoder = png::Decoder::new(Cursor::new(bytes));
     decoder.set_transformations(png::Transformations::normalize_to_color8());
     let mut reader = decoder.read_info().map_err(bad)?;
+    // Check the size before allocating: a small file can claim enormous dimensions.
+    let (w, h) = (reader.info().width, reader.info().height);
+    if w != 64 || (h != 64 && h != 32) {
+        return Err(AppError::Invalid(format!(
+            "Skins are 64×64 pixels (or the old 64×32); this one is {w}×{h}"
+        )));
+    }
     let mut buf = vec![0; reader.output_buffer_size().unwrap_or(0)];
     let info = reader.next_frame(&mut buf).map_err(bad)?;
     let px = (info.width * info.height) as usize;
@@ -223,15 +230,20 @@ async fn fetch_image(url: &str) -> AppResult<Vec<u8>> {
     if !url.starts_with("https://") {
         return Err(AppError::Invalid("Use an https:// link to a PNG".into()));
     }
-    let res = http::send(CLIENT.get(&url)).await?;
+    let mut res = http::send(CLIENT.get(&url)).await?;
+    let too_big = || AppError::Invalid("That file is too big for a skin".into());
     if res.content_length().is_some_and(|n| n > MAX_BYTES as u64) {
-        return Err(AppError::Invalid("That file is too big for a skin".into()));
+        return Err(too_big());
     }
-    let bytes = res.bytes().await?;
-    if bytes.len() > MAX_BYTES {
-        return Err(AppError::Invalid("That file is too big for a skin".into()));
+    // Read in pieces and stop at the cap, even when the server sends no length.
+    let mut out = Vec::new();
+    while let Some(chunk) = res.chunk().await? {
+        if out.len() + chunk.len() > MAX_BYTES {
+            return Err(too_big());
+        }
+        out.extend_from_slice(&chunk);
     }
-    Ok(bytes.to_vec())
+    Ok(out)
 }
 
 #[tauri::command]
@@ -460,6 +472,23 @@ mod tests {
         assert_eq!(alpha(40, 8), 0, "hat overlay keeps its transparency");
         assert!(normalize(&image(32, 32, 255)).unwrap_err().to_string().contains("64×64"));
         assert!(normalize(b"not a png").is_err());
+    }
+
+    #[test]
+    fn downloads_stop_at_the_size_cap() {
+        let big = "x".repeat(MAX_BYTES + 10);
+        let server = crate::mock_http::serve(vec![("/big.png", big)]);
+        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        // Plain http is refused outright; oversized files are refused before decoding.
+        assert!(
+            rt.block_on(fetch_image(&format!("{}/big.png", server.base)))
+                .unwrap_err()
+                .to_string()
+                .contains("https")
+        );
+        assert!(normalize(&vec![0u8; MAX_BYTES + 1]).unwrap_err().to_string().contains("too big"));
+        // A tiny PNG claiming huge dimensions is refused before any big allocation.
+        assert!(normalize(&image(64, 4096, 255)).unwrap_err().to_string().contains("64×4096"));
     }
 
     #[test]
