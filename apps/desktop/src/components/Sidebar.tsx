@@ -20,6 +20,9 @@ export function Sidebar() {
           aria-label={t("instances.search")}
           className={inputClass}
         />
+        <Button variant="primary" className="w-full" onClick={() => openDialog("create")}>
+          {t("instances.new")}
+        </Button>
         <div className="grid grid-cols-2 gap-2">
           <Button onClick={() => openDialog("add")}>{t("instances.add")}</Button>
           <Button onClick={() => openDialog("scan")}>{t("instances.scan")}</Button>
@@ -70,6 +73,11 @@ function InstanceList() {
                   <span className={`block truncate text-sm ${active ? "font-medium" : ""}`}>{i.name}</span>
                   <span className={`block truncate text-xs ${i.missing ? "text-danger" : "text-muted"}`}>
                     {i.missing ? t("instances.missing") : describe({ ...i, loaderVersion: null })}
+                    {!i.missing && i.launcher !== "fluxwb" && i.launcher !== "manual" && (
+                      <span className="ml-1 rounded bg-raised px-1 text-[10px]">
+                        {t(`launcher.${i.launcher}`)}
+                      </span>
+                    )}
                   </span>
                 </span>
                 <UpdateBadge instanceId={i.id} />

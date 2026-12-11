@@ -363,8 +363,13 @@ pub async fn import_mrpack(
 
     let (instance_id, root) = match (into, new_dir) {
         (Some(id), None) => (id, db::with(&app, |c| instances::path_of(c, id))?),
-        (None, Some(dir)) => {
-            let dir = PathBuf::from(dir);
+        // A chosen empty folder, or (neither given) a new FluxWB instance.
+        (None, new_dir) => {
+            let managed = new_dir.is_none();
+            let dir = match new_dir {
+                Some(d) => PathBuf::from(d),
+                None => instances::managed::unique_dir(&instances::managed::root(&app), &index.name),
+            };
             if dir.exists() && fs::read_dir(&dir)?.next().is_some() {
                 return Err(AppError::Invalid("Pick an empty folder for the new instance".into()));
             }
@@ -380,15 +385,20 @@ pub async fn import_mrpack(
             .find(|(k, _)| deps.contains_key(*k));
             let meta = Meta {
                 name: index.name.clone(),
-                launcher: Launcher::Manual,
+                launcher: if managed { Launcher::FluxWb } else { Launcher::Manual },
                 mc_version: deps.get("minecraft").cloned(),
                 loader: Some(loader.map_or(Loader::Vanilla, |(_, l)| l)),
                 loader_version: loader.and_then(|(k, _)| deps.get(k).cloned()),
                 icon: None,
             };
+            if managed {
+                instances::managed::write(&dir, &meta, Some("modpack"))?;
+            }
             (db::with(&app, |c| instances::create(c, &dir, &meta))?, dir)
         }
-        _ => return Err(AppError::Invalid("Choose an instance or a new folder".into())),
+        (Some(_), Some(_)) => {
+            return Err(AppError::Invalid("Choose an instance or a new folder, not both".into()));
+        }
     };
     util::ensure_minecraft_closed(&root)?;
 

@@ -101,8 +101,34 @@ pub fn move_data_dir(
     if snapshots.is_dir() {
         crate::util::copy_tree(&snapshots, &target.join("snapshots")).map_err(io)?;
     }
+    // FluxWB's own instances live in the data folder too: copy them and point the copied
+    // database at their new home.
+    let (old_instances, new_instances) = (dir.current.join("instances"), target.join("instances"));
+    if old_instances.is_dir() {
+        crate::util::copy_tree(&old_instances, &new_instances).map_err(io)?;
+        let moved = crate::db::open(&target.join(DB_FILE))?;
+        rebase_instances(&moved, &old_instances, &new_instances)?;
+    }
     write_pointer(&dir.default, &target)?;
     app.restart()
+}
+
+/// Points instances stored under `old` at the same place under `new`.
+fn rebase_instances(conn: &rusqlite::Connection, old: &Path, new: &Path) -> AppResult<()> {
+    let rows: Vec<(i64, String)> = {
+        let mut stmt = conn.prepare("SELECT id, path FROM instances")?;
+        stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?)))?.collect::<Result<_, _>>()?
+    };
+    for (id, path) in rows {
+        // Whole path components, so a sibling like "instancesX" is left alone.
+        if let Ok(rest) = Path::new(&path).strip_prefix(old) {
+            conn.execute(
+                "UPDATE instances SET path = ?1 WHERE id = ?2",
+                (new.join(rest).to_string_lossy(), id),
+            )?;
+        }
+    }
+    Ok(())
 }
 
 #[cfg(test)]
@@ -115,6 +141,24 @@ mod tests {
         let _ = fs::remove_dir_all(&p);
         fs::create_dir_all(&p).unwrap();
         p
+    }
+
+    #[test]
+    fn managed_instance_paths_follow_the_move() {
+        let conn = crate::db::memory();
+        for p in ["C:/old/instances/a", "C:/old/instances/b/c", "D:/prism/x", "C:/old/instancesX/y"] {
+            conn.execute("INSERT INTO instances (path, meta) VALUES (?1, '{}')", [p]).unwrap();
+        }
+        rebase_instances(&conn, Path::new("C:/old/instances"), Path::new("E:/new/instances")).unwrap();
+        let mut stmt = conn.prepare("SELECT path FROM instances ORDER BY id").unwrap();
+        let paths: Vec<String> = stmt.query_map([], |r| r.get(0)).unwrap().map(Result::unwrap).collect();
+        // Joined paths use the OS separator; compare with forward slashes.
+        let paths: Vec<String> = paths.iter().map(|p| p.replace('\\', "/")).collect();
+        // A sibling folder that only shares a text prefix ("instancesX") is left alone.
+        assert_eq!(
+            paths,
+            ["E:/new/instances/a", "E:/new/instances/b/c", "D:/prism/x", "C:/old/instancesX/y"]
+        );
     }
 
     #[test]

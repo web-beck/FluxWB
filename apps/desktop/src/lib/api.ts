@@ -30,7 +30,7 @@ export interface DataDir {
 export const LOADERS = ["fabric", "quilt", "forge", "neoforge", "vanilla"] as const;
 export type Loader = (typeof LOADERS)[number];
 export type Launcher =
-  "modrinth" | "prism" | "curseforge" | "atlauncher" | "gdlauncher" | "vanilla" | "manual";
+  "modrinth" | "prism" | "curseforge" | "atlauncher" | "gdlauncher" | "vanilla" | "manual" | "fluxwb";
 
 export interface InstanceMeta {
   name: string;
@@ -488,6 +488,15 @@ export const api = {
   /** Dry run; changes nothing. */
   upgradePreview: (instanceId: number, jobId: string, mcVersion: string) =>
     invoke<UpgradeRow[]>("upgrade_preview", { instanceId, jobId, mcVersion }),
+  /** A new, empty FluxWB instance (game files download on first Play or `prepareInstance`). */
+  createInstance: (name: string, mcVersion: string, loader: Loader, loaderVersion: string | null) =>
+    invoke<Instance>("create_instance", { name, mcVersion, loader, loaderVersion }),
+  /** Copies a linked instance into a new FluxWB instance; the original is untouched. */
+  convertInstance: (instanceId: number, jobId: string) =>
+    invoke<Instance>("convert_instance", { instanceId, jobId }),
+  /** Downloads game files, loader and Java without starting the game. */
+  prepareInstance: (instanceId: number, jobId: string) =>
+    invoke<null>("prepare_instance", { instanceId, jobId }),
   listGameVersions: () => invoke<string[]>("list_game_versions"),
   listSnapshots: (instanceId: number) => invoke<Snapshot[]>("list_snapshots", { instanceId }),
   /** Rolls back one entry, or the whole snapshot when `index` is null. */

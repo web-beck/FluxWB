@@ -8,6 +8,7 @@ import { NavRail } from "./components/NavRail";
 import { TopBar } from "./components/TopBar";
 import { InstanceDialogs } from "./components/InstanceDialogs";
 import { AddAccountDialog } from "./components/Accounts";
+import { CreateInstanceDialog } from "./components/CreateInstanceDialog";
 import { Button } from "./components/ui";
 import { SettingsView } from "./views/SettingsView";
 import { LogsView } from "./views/LogsView";
@@ -60,6 +61,7 @@ export default function App() {
       </div>
       <InstanceDialogs />
       <AddAccountDialog />
+      <CreateInstanceDialog />
     </div>
   );
 }
@@ -71,10 +73,11 @@ function Welcome() {
       <div className="max-w-md text-center">
         <h2 className="text-lg font-semibold">{t("welcome.title")}</h2>
         <p className="mt-2 text-sm text-muted">{t("welcome.body")}</p>
-        <div className="mt-5 flex justify-center gap-2">
-          <Button variant="primary" onClick={() => openDialog("scan")}>
-            {t("welcome.scan")}
+        <div className="mt-5 flex flex-wrap justify-center gap-2">
+          <Button variant="primary" onClick={() => openDialog("createFirst")}>
+            {t("welcome.create")}
           </Button>
+          <Button onClick={() => openDialog("scan")}>{t("welcome.scan")}</Button>
           <Button onClick={() => openDialog("add")}>{t("welcome.add")}</Button>
         </div>
       </div>

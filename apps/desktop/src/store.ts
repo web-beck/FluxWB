@@ -5,7 +5,7 @@ import { persist } from "zustand/middleware";
 export type Section = "home" | "instances" | "browse" | "skins" | "friends" | "settings" | "logs";
 /** Tabs of the selected instance in the Instances section. */
 export type View = "library" | "updates" | "sync" | "history" | "console";
-export type Dialog = "add" | "scan" | "edit" | "account" | null;
+export type Dialog = "add" | "scan" | "edit" | "account" | "create" | "createFirst" | null;
 
 interface UiState {
   section: Section;

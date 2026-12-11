@@ -58,6 +58,9 @@ pub enum Launcher {
     Vanilla,
     #[default]
     Manual,
+    /// Created and managed by FluxWB itself.
+    #[serde(rename = "fluxwb")]
+    FluxWb,
 }
 
 /// What we know about one instance, apart from its folder.
@@ -117,6 +120,9 @@ pub fn canonical(p: &Path) -> io::Result<PathBuf> {
 }
 
 pub fn detect(dir: &Path, bases: &Bases) -> Meta {
+    if let Some(meta) = super::managed::detect(dir) {
+        return meta;
+    }
     let folder = name_of(dir);
     let parent = dir.parent();
     if let Some(inst) = parent.filter(|p| is_prism_instance(p)) {

@@ -2,6 +2,7 @@
 //! deletes or renames the instance's files or the launcher's own records.
 
 mod detect;
+pub mod managed;
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -61,7 +62,7 @@ fn row(id: i64, path: String, meta: String, locked: bool) -> AppResult<Instance>
     })
 }
 
-fn all(conn: &Connection) -> AppResult<Vec<Instance>> {
+pub(crate) fn all(conn: &Connection) -> AppResult<Vec<Instance>> {
     let mut stmt = conn.prepare("SELECT id, path, meta, meta_locked FROM instances ORDER BY id")?;
     let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
     rows.map(|r| {
@@ -216,6 +217,10 @@ pub fn update_instance(db: State<Db>, id: i64, edit: InstanceEdit) -> AppResult<
     let changed_by_hand = (&meta.mc_version, meta.loader, &meta.loader_version)
         != (&current.meta.mc_version, current.meta.loader, &current.meta.loader_version);
     save(&conn, id, &meta, current.meta_locked || changed_by_hand)?;
+    // FluxWB's own instances keep their instance.json in step with the edit.
+    if meta.launcher == Launcher::FluxWb {
+        managed::write(&current.path, &meta, None)?;
+    }
     get(&conn, id)
 }
 

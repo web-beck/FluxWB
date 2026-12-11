@@ -382,6 +382,23 @@ pub async fn launch_instance(app: AppHandle, instance_id: i64, job_id: String) -
     launch(app, instance_id, job_id, false).await
 }
 
+/// Downloads an instance's game files, loader and Java ahead of time (e.g. right after
+/// creating it), without starting the game.
+#[tauri::command]
+pub async fn prepare_instance(app: AppHandle, instance_id: i64, job_id: String) -> AppResult<()> {
+    let (game_dir, meta) = db::with(&app, |c| {
+        AppResult::Ok((instances::path_of(c, instance_id)?, instances::meta_of(c, instance_id)?))
+    })?;
+    let mc = meta
+        .mc_version
+        .ok_or_else(|| AppError::Invalid("Set this instance's Minecraft version first (Edit)".into()))?;
+    let job = Job::start(&app, job_id);
+    let id = loader::ensure(&root(&app), &mc, meta.loader, meta.loader_version.as_deref()).await?;
+    let v = version(&root(&app), &id).await?;
+    prepare(&app, &job, &v, &game_dir).await?;
+    Ok(())
+}
+
 /// Development builds only: starts the game in Minecraft's own demo mode with no account,
 /// to test launching before Mojang approves the app for real sign-in. Refused in releases.
 #[tauri::command]
