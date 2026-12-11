@@ -19,6 +19,7 @@ mod problems;
 mod recommend;
 mod secrets;
 mod settings;
+mod skins;
 mod snapshots;
 mod sources;
 mod sync;
@@ -128,6 +129,17 @@ pub fn run() {
             sync::list_sync_profiles,
             sync::save_sync_profile,
             sync::delete_sync_profile,
+            skins::list_skins,
+            skins::import_skin_file,
+            skins::import_skin_url,
+            skins::import_skin_player,
+            skins::update_skin,
+            skins::delete_skin,
+            skins::apply_skin,
+            skins::reset_skin,
+            skins::account_capes,
+            skins::set_cape,
+            skins::save_render,
             snapshots::list_snapshots,
             snapshots::rollback_snapshot,
             snapshots::delete_snapshot,

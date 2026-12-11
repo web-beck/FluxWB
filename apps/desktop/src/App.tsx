@@ -20,6 +20,7 @@ import { BrowseView } from "./views/BrowseView";
 import { useAutoCheck } from "./hooks/useUpdates";
 import { useGameEvents } from "./hooks/useGame";
 import { ConsoleView } from "./views/ConsoleView";
+import { SkinsView } from "./views/SkinsView";
 
 export default function App() {
   const view = useUi((s) => s.view);
@@ -40,7 +41,7 @@ export default function App() {
   if (section === "settings") content = <SettingsView />;
   else if (section === "logs") content = <LogsView />;
   else if (section === "home") content = <ComingSoon section="home" milestone={9} />;
-  else if (section === "skins") content = <ComingSoon section="skins" milestone={5} />;
+  else if (section === "skins") content = <SkinsView />;
   else if (section === "friends") content = <ComingSoon section="friends" milestone={11} />;
   else if (instances?.length === 0) content = <Welcome />;
   else if (!instance) content = <Hint text={t("library.pick")} />;
@@ -86,7 +87,7 @@ function Welcome() {
 }
 
 /** A section that later milestones fill in. */
-function ComingSoon({ section, milestone }: { section: "home" | "skins" | "friends"; milestone: number }) {
+function ComingSoon({ section, milestone }: { section: "home" | "friends"; milestone: number }) {
   return (
     <div className="grid h-full place-items-center p-8">
       <div className="max-w-md text-center">

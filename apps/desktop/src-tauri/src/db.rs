@@ -93,6 +93,18 @@ const MIGRATIONS: &[&str] = &[
         needs_login INTEGER NOT NULL DEFAULT 0,
         added_at INTEGER NOT NULL
     );",
+    // The Skin Studio library: normalized 64x64 PNGs, plus a history of applied skins.
+    "CREATE TABLE skins (
+        id INTEGER PRIMARY KEY,
+        name TEXT NOT NULL,
+        model TEXT NOT NULL,
+        tags TEXT NOT NULL DEFAULT '[]',
+        kind TEXT NOT NULL,
+        sha1 TEXT NOT NULL,
+        png BLOB NOT NULL,
+        created_at INTEGER NOT NULL,
+        UNIQUE (kind, sha1)
+    );",
 ];
 
 pub fn open(path: &Path) -> AppResult<Connection> {

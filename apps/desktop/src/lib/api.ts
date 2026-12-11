@@ -375,6 +375,27 @@ export interface CloudSession {
   lastUsedAt: string | null;
 }
 
+export type SkinModel = "classic" | "slim";
+
+/** A skin in the Skin Studio library (or history of applied skins). */
+export interface SkinEntry {
+  id: number;
+  name: string;
+  model: SkinModel;
+  tags: string[];
+  kind: "library" | "history";
+  createdAt: number;
+  /** The normalized 64×64 PNG. */
+  dataUrl: string;
+}
+
+export interface Cape {
+  id: string;
+  alias: string;
+  url: string;
+  active: boolean;
+}
+
 export interface Account {
   /** Minecraft UUID without dashes. */
   uuid: string;
@@ -562,6 +583,21 @@ export const api = {
   launchDemo: (instanceId: number, jobId: string) => invoke<null>("launch_demo", { instanceId, jobId }),
   stopInstance: (instanceId: number) => invoke<null>("stop_instance", { instanceId }),
   runningInstances: () => invoke<number[]>("running_instances"),
+  listSkins: () => invoke<SkinEntry[]>("list_skins"),
+  importSkinFile: (path: string, model: SkinModel) => invoke<SkinEntry>("import_skin_file", { path, model }),
+  importSkinUrl: (url: string, model: SkinModel) => invoke<SkinEntry>("import_skin_url", { url, model }),
+  /** Any player's current skin, read from Mojang's public profile. */
+  importSkinPlayer: (name: string) => invoke<SkinEntry>("import_skin_player", { name }),
+  updateSkin: (id: number, name: string, model: SkinModel, tags: string[]) =>
+    invoke<SkinEntry>("update_skin", { id, name, model, tags }),
+  deleteSkin: (id: number) => invoke<null>("delete_skin", { id }),
+  /** Uploads to the active Minecraft account and keeps it in the history. */
+  applySkin: (id: number) => invoke<null>("apply_skin", { id }),
+  resetSkin: () => invoke<null>("reset_skin"),
+  accountCapes: () => invoke<Cape[]>("account_capes"),
+  /** null hides the cape. */
+  setCape: (id: string | null) => invoke<Cape[]>("set_cape", { id }),
+  saveRender: (path: string, dataUrl: string) => invoke<null>("save_render", { path, dataUrl }),
   listAccounts: () => invoke<Account[]>("list_accounts"),
   /** Emits `account-login-code` with the code to show; resolves when sign-in finishes. */
   addAccount: (jobId: string) => invoke<Account>("add_account", { jobId }),
