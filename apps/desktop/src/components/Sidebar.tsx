@@ -2,6 +2,7 @@ import { t } from "../lib/i18n";
 import { describe, useInstances } from "../hooks/useInstances";
 import { usePendingCount } from "../hooks/useUpdates";
 import { useUi } from "../store";
+import { formatPlaytime } from "../lib/time";
 import { Button, ErrorText, InstanceIcon, inputClass } from "./ui";
 
 export function Sidebar() {
@@ -30,7 +31,18 @@ export function Sidebar() {
       </div>
 
       <InstanceList />
+      <TotalPlaytime />
     </aside>
+  );
+}
+
+function TotalPlaytime() {
+  const total = useInstances().data?.reduce((sum, i) => sum + i.playtime, 0) ?? 0;
+  if (total < 60) return null;
+  return (
+    <p className="border-t border-line px-4 py-2 text-xs text-muted">
+      {t("instances.totalPlaytime", { time: formatPlaytime(total) })}
+    </p>
   );
 }
 

@@ -15,6 +15,7 @@ pub use detect::{Launcher, Loader, Meta};
 
 use crate::db::Db;
 use crate::error::{AppError, AppResult};
+use crate::launch::options::LaunchOptions;
 use crate::util;
 
 #[derive(Serialize)]
@@ -28,6 +29,9 @@ pub struct Instance {
     meta_locked: bool,
     icon_url: Option<String>,
     missing: bool,
+    /// Seconds played in FluxWB.
+    playtime: i64,
+    last_played: Option<i64>,
 }
 
 /// A scan result; `added_id` is set when it's already in the list.
@@ -49,7 +53,15 @@ pub struct InstanceEdit {
     loader_version: Option<String>,
 }
 
-fn row(id: i64, path: String, meta: String, locked: bool) -> AppResult<Instance> {
+const COLUMNS: &str = "id, path, meta, meta_locked, playtime, last_played";
+
+type Row = (i64, String, String, bool, i64, Option<i64>);
+
+fn read_row(r: &rusqlite::Row) -> rusqlite::Result<Row> {
+    Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?, r.get(4)?, r.get(5)?))
+}
+
+fn row((id, path, meta, locked, playtime, last_played): Row) -> AppResult<Instance> {
     let path = PathBuf::from(path);
     let meta: Meta = serde_json::from_str(&meta)?;
     Ok(Instance {
@@ -59,27 +71,22 @@ fn row(id: i64, path: String, meta: String, locked: bool) -> AppResult<Instance>
         path,
         meta,
         meta_locked: locked,
+        playtime,
+        last_played,
     })
 }
 
 pub(crate) fn all(conn: &Connection) -> AppResult<Vec<Instance>> {
-    let mut stmt = conn.prepare("SELECT id, path, meta, meta_locked FROM instances ORDER BY id")?;
-    let rows = stmt.query_map([], |r| Ok((r.get(0)?, r.get(1)?, r.get(2)?, r.get(3)?)))?;
-    rows.map(|r| {
-        let (id, path, meta, locked) = r?;
-        row(id, path, meta, locked)
-    })
-    .collect()
+    let mut stmt = conn.prepare(&format!("SELECT {COLUMNS} FROM instances ORDER BY id"))?;
+    let rows = stmt.query_map([], read_row)?;
+    rows.map(|r| row(r?)).collect()
 }
 
 fn get(conn: &Connection, id: i64) -> AppResult<Instance> {
-    let r: Option<(String, String, bool)> = conn
-        .query_row("SELECT path, meta, meta_locked FROM instances WHERE id = ?1", [id], |r| {
-            Ok((r.get(0)?, r.get(1)?, r.get(2)?))
-        })
+    let r = conn
+        .query_row(&format!("SELECT {COLUMNS} FROM instances WHERE id = ?1"), [id], read_row)
         .optional()?;
-    let (path, meta, locked) = r.ok_or_else(|| AppError::Invalid("That instance no longer exists".into()))?;
-    row(id, path, meta, locked)
+    row(r.ok_or_else(|| AppError::Invalid("That instance no longer exists".into()))?)
 }
 
 fn insert(conn: &Connection, path: &Path, meta: &Meta) -> AppResult<i64> {
@@ -120,6 +127,40 @@ pub fn path_of(conn: &Connection, id: i64) -> AppResult<PathBuf> {
 
 pub fn count(conn: &Connection) -> AppResult<i64> {
     Ok(conn.query_row("SELECT count(*) FROM instances", [], |r| r.get(0))?)
+}
+
+pub fn options_of(conn: &Connection, id: i64) -> AppResult<LaunchOptions> {
+    let raw: String = conn
+        .query_row("SELECT options FROM instances WHERE id = ?1", [id], |r| r.get(0))
+        .optional()?
+        .ok_or_else(|| AppError::Invalid("That instance no longer exists".into()))?;
+    Ok(serde_json::from_str(&raw).unwrap_or_default())
+}
+
+/// Copies the database's options and playtime into a FluxWB instance's own file.
+fn record(conn: &Connection, id: i64) -> AppResult<()> {
+    let i = get(conn, id)?;
+    if i.meta.launcher == Launcher::FluxWb && !i.missing {
+        managed::record(&i.path, &options_of(conn, id)?, i.playtime, i.last_played)?;
+    }
+    Ok(())
+}
+
+pub fn set_options(conn: &Connection, id: i64, options: &LaunchOptions) -> AppResult<()> {
+    conn.execute(
+        "UPDATE instances SET options = ?1 WHERE id = ?2",
+        params![serde_json::to_string(options)?, id],
+    )?;
+    record(conn, id)
+}
+
+/// Marks a game start (`seconds` = 0) or adds a finished session's time.
+pub fn played(conn: &Connection, id: i64, seconds: i64) -> AppResult<()> {
+    conn.execute(
+        "UPDATE instances SET playtime = playtime + ?1, last_played = ?2 WHERE id = ?3",
+        params![seconds.max(0), util::now(), id],
+    )?;
+    record(conn, id)
 }
 
 pub fn meta_of(conn: &Connection, id: i64) -> AppResult<Meta> {

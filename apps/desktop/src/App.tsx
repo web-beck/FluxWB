@@ -22,6 +22,7 @@ import { applyColors } from "./lib/colors";
 import { useGameEvents } from "./hooks/useGame";
 import { ConsoleView } from "./views/ConsoleView";
 import { SkinsView } from "./views/SkinsView";
+import { InstanceSettingsView } from "./views/InstanceSettingsView";
 
 export default function App() {
   const view = useUi((s) => s.view);
@@ -56,6 +57,7 @@ export default function App() {
   else if (view === "updates") content = <UpdatesView key={instance.id} instance={instance} />;
   else if (view === "history") content = <HistoryView key={instance.id} instance={instance} />;
   else if (view === "console") content = <ConsoleView key={instance.id} instance={instance} />;
+  else if (view === "options") content = <InstanceSettingsView key={instance.id} instance={instance} />;
   else content = <SyncView key={instance.id} instance={instance} />;
 
   return (

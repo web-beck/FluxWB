@@ -105,6 +105,10 @@ const MIGRATIONS: &[&str] = &[
         created_at INTEGER NOT NULL,
         UNIQUE (kind, sha1)
     );",
+    // Launch options and playtime per instance (launcher milestone 7).
+    "ALTER TABLE instances ADD COLUMN options TEXT NOT NULL DEFAULT '{}';
+     ALTER TABLE instances ADD COLUMN playtime INTEGER NOT NULL DEFAULT 0;
+     ALTER TABLE instances ADD COLUMN last_played INTEGER;",
 ];
 
 pub fn open(path: &Path) -> AppResult<Connection> {

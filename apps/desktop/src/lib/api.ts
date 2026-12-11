@@ -16,6 +16,25 @@ export interface Settings {
   notifyUpdates: boolean;
   /** Custom colors over the theme, keyed by ColorKey (lib/colors.ts). */
   colors: Partial<Record<ColorKey, string>>;
+  /** Launch defaults every instance inherits. */
+  launch: LaunchOptions;
+}
+
+export type OnLaunch = "stay" | "minimize" | "hide";
+/** Unset (null) fields inherit: an instance's from the global defaults, the defaults from FluxWB's own. */
+export interface LaunchOptions {
+  javaPath: string | null;
+  minMemoryMb: number | null;
+  maxMemoryMb: number | null;
+  jvmArgs: string | null;
+  /** An instance's entries go on top of the global ones. */
+  env: Record<string, string>;
+  width: number | null;
+  height: number | null;
+  fullscreen: boolean | null;
+  preLaunch: string | null;
+  postExit: string | null;
+  onLaunch: OnLaunch | null;
 }
 
 export interface SecretStatus {
@@ -53,6 +72,10 @@ export interface Instance extends InstanceMeta {
   iconUrl: string | null;
   /** The folder no longer exists. */
   missing: boolean;
+  /** Seconds played in FluxWB. */
+  playtime: number;
+  /** Unix seconds of the last game start. */
+  lastPlayed: number | null;
 }
 
 export interface FoundInstance extends InstanceMeta {
@@ -590,6 +613,10 @@ export const api = {
   launchDemo: (instanceId: number, jobId: string) => invoke<null>("launch_demo", { instanceId, jobId }),
   stopInstance: (instanceId: number) => invoke<null>("stop_instance", { instanceId }),
   runningInstances: () => invoke<number[]>("running_instances"),
+  instanceOptions: (instanceId: number) => invoke<LaunchOptions>("instance_options", { instanceId }),
+  saveInstanceOptions: (instanceId: number, options: LaunchOptions) =>
+    invoke<LaunchOptions>("save_instance_options", { instanceId, options }),
+  systemMemoryMb: () => invoke<number>("system_memory_mb"),
   listSkins: () => invoke<SkinEntry[]>("list_skins"),
   importSkinFile: (path: string, model: SkinModel) => invoke<SkinEntry>("import_skin_file", { path, model }),
   importSkinUrl: (url: string, model: SkinModel) => invoke<SkinEntry>("import_skin_url", { url, model }),

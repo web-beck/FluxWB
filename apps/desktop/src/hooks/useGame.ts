@@ -1,4 +1,5 @@
 import { useEffect } from "react";
+import { useQueryClient } from "@tanstack/react-query";
 import { listen } from "@tauri-apps/api/event";
 import { create } from "zustand";
 import { api } from "../lib/api";
@@ -18,6 +19,7 @@ export const useGame = create<{ running: Set<number>; logs: Record<number, GameL
 
 /** Listens to the game's output and state once, for the whole app. */
 export function useGameEvents() {
+  const qc = useQueryClient();
   useEffect(() => {
     void api.runningInstances().then((ids) => useGame.setState({ running: new Set(ids) }));
     const offLog = listen<{ instanceId: number; line: string; stderr: boolean }>("game-log", (e) => {
@@ -33,17 +35,18 @@ export function useGameEvents() {
       "game-state",
       (e) => {
         const { instanceId, running, exitCode } = e.payload;
+        // Playtime and "last played" change on every start and exit.
+        void qc.invalidateQueries({ queryKey: ["instances"] });
         useGame.setState((s) => {
           const next = new Set(s.running);
           if (running) next.add(instanceId);
           else next.delete(instanceId);
           const logs = { ...s.logs };
-          if (running) logs[instanceId] = [];
-          else
-            logs[instanceId] = [
-              ...(logs[instanceId] ?? []),
-              { line: `— Game exited (code ${exitCode ?? "?"}) —`, stderr: exitCode !== 0 },
-            ];
+          // Earlier output stays (e.g. a pre-launch command's), with a marker between runs.
+          const marker = running
+            ? { line: "— Game started —", stderr: false }
+            : { line: `— Game exited (code ${exitCode ?? "?"}) —`, stderr: exitCode !== 0 };
+          logs[instanceId] = [...(logs[instanceId] ?? []), marker].slice(-MAX_LINES);
           return { running: next, logs };
         });
       },
@@ -52,5 +55,5 @@ export function useGameEvents() {
       void offLog.then((f) => f());
       void offState.then((f) => f());
     };
-  }, []);
+  }, [qc]);
 }

@@ -8,6 +8,7 @@ import { useSaveSettings, useSettings } from "../hooks/useSettings";
 import { ErrorText } from "../components/ui";
 import { PlayerHead, accountsKey, useAccounts } from "../components/Accounts";
 import { useUi } from "../store";
+import { BUILT_IN, LaunchOptionsForm } from "../components/LaunchOptionsForm";
 import { Copy, ExternalLink, RotateCcw } from "lucide-react";
 import { COLOR_KEYS, applyColors, themeColor, type ColorKey } from "../lib/colors";
 
@@ -60,6 +61,19 @@ export function SettingsView() {
           </div>
         </Row>
         <CustomColors settings={settings} onSave={(colors) => update({ colors })} />
+      </Section>
+
+      <Section title="settings.game" hint="settings.game.hint">
+        <div className="py-3">
+          <LaunchOptionsForm
+            key={JSON.stringify(settings.launch)}
+            value={settings.launch}
+            inherited={BUILT_IN}
+            onSave={(launch) => update({ launch })}
+            saving={save.isPending}
+            error={null}
+          />
+        </div>
       </Section>
 
       <Section title="settings.updates">

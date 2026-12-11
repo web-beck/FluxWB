@@ -3,8 +3,9 @@ import { describe, useSelectedInstance } from "../hooks/useInstances";
 import { useUi, type View } from "../store";
 import { Button, InstanceIcon } from "./ui";
 import { PlayButton } from "./PlayButton";
+import { formatPlaytime } from "../lib/time";
 
-const TABS: View[] = ["library", "updates", "sync", "history", "console"];
+const TABS: View[] = ["library", "updates", "sync", "history", "console", "options"];
 
 export function TopBar() {
   const view = useUi((s) => s.view);
@@ -21,7 +22,11 @@ export function TopBar() {
             <InstanceIcon name={instance.name} url={instance.iconUrl} />
             <div className="min-w-0">
               <h1 className="truncate text-sm font-semibold">{instance.name}</h1>
-              <p className="truncate text-xs text-muted">{describe(instance)}</p>
+              <p className="truncate text-xs text-muted">
+                {describe(instance)}
+                {instance.playtime >= 60 &&
+                  ` · ${t("instances.playtime", { time: formatPlaytime(instance.playtime) })}`}
+              </p>
             </div>
             <Button className="shrink-0" onClick={() => openDialog("edit")}>
               {t("instances.edit")}

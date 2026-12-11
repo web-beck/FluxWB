@@ -7,6 +7,7 @@ use tauri::State;
 use crate::content::Source;
 use crate::db::Db;
 use crate::error::{AppError, AppResult};
+use crate::launch::options::LaunchOptions;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -52,6 +53,8 @@ pub struct Settings {
     pub notify_updates: bool,
     /// Custom colors over the theme, e.g. `accent` → `#3a8ef0`. Keys are in [`COLOR_KEYS`].
     pub colors: BTreeMap<String, String>,
+    /// Launch defaults every instance inherits unless it sets its own.
+    pub launch: LaunchOptions,
 }
 
 /// The theme colors that can be overridden; each is the CSS variable `--<key>`.
@@ -72,6 +75,7 @@ impl Default for Settings {
             prefer_source: Source::Modrinth,
             notify_updates: false,
             colors: BTreeMap::new(),
+            launch: LaunchOptions::default(),
         }
     }
 }
@@ -87,6 +91,7 @@ impl Settings {
         if self.prefer_source == Source::GitHub {
             return Err(AppError::Invalid("Prefer Modrinth or CurseForge".into()));
         }
+        self.launch.validate()?;
         // The values end up in CSS, so only plain #rrggbb colors for known keys.
         for (key, value) in &self.colors {
             if !COLOR_KEYS.contains(&key.as_str()) || !is_hex_color(value) {

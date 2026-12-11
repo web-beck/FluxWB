@@ -4,6 +4,7 @@
 
 pub mod loader;
 pub mod meta;
+pub mod options;
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -11,7 +12,7 @@ use std::io::{BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, Stdio};
 use std::sync::{LazyLock, Mutex};
-use std::time::Duration;
+use std::time::{Duration, Instant};
 
 use serde::Serialize;
 use serde_json::Value;
@@ -26,10 +27,9 @@ use crate::instances;
 use crate::jobs::Job;
 use crate::{accounts, db, logs, settings, util};
 use meta::{Platform, Version};
+use options::OnLaunch;
 
 const RUNTIMES_URL: &str = "https://launchermeta.mojang.com/v1/products/java-runtime/2ec0cc96c44e5a76b9c8b7c39df7210883d12871/all.json";
-// shortcut: fixed heap until per-instance memory settings arrive (launcher milestone 7).
-const DEFAULT_JVM: [&str; 2] = ["-Xmx2G", "-Xms512M"];
 
 fn root(app: &AppHandle) -> PathBuf {
     app.state::<DataDir>().current.join("minecraft")
@@ -228,6 +228,7 @@ async fn prepare(
     job: &Job,
     v: &Version,
     game_dir: &Path,
+    custom_java: Option<&str>,
 ) -> AppResult<(PathBuf, HashMap<&'static str, String>)> {
     let root = root(app);
     let concurrency = db::with(app, settings::load)?.download_concurrency;
@@ -304,7 +305,15 @@ async fn prepare(
     }
 
     job.progress(0, 0, "Java");
-    let java = java(job, &root, v, concurrency).await?;
+    let java = match custom_java {
+        Some(p) if !Path::new(p).is_file() => {
+            return Err(AppError::Invalid(format!(
+                "Java isn't at {p}. Fix the path in this instance's settings."
+            )));
+        }
+        Some(p) => PathBuf::from(p),
+        None => java(job, &root, v, concurrency).await?,
+    };
 
     let natives = util::join_rel(&root.join("natives"), &v.id)?;
     let native_jars: Vec<PathBuf> = libs
@@ -392,10 +401,11 @@ pub async fn prepare_instance(app: AppHandle, instance_id: i64, job_id: String) 
     let mc = meta
         .mc_version
         .ok_or_else(|| AppError::Invalid("Set this instance's Minecraft version first (Edit)".into()))?;
+    let opts = db::with(&app, |c| options::effective(c, instance_id))?;
     let job = Job::start(&app, job_id);
     let id = loader::ensure(&root(&app), &mc, meta.loader, meta.loader_version.as_deref()).await?;
     let v = version(&root(&app), &id).await?;
-    prepare(&app, &job, &v, &game_dir).await?;
+    prepare(&app, &job, &v, &game_dir, opts.java_path.as_deref()).await?;
     Ok(())
 }
 
@@ -413,9 +423,14 @@ async fn launch(app: AppHandle, instance_id: i64, job_id: String, demo: bool) ->
     if RUNNING.lock().unwrap().contains_key(&instance_id) {
         return Err(AppError::Invalid("This instance is already running".into()));
     }
-    let (game_dir, meta) = db::with(&app, |c| {
-        AppResult::Ok((instances::path_of(c, instance_id)?, instances::meta_of(c, instance_id)?))
+    let (game_dir, meta, opts) = db::with(&app, |c| {
+        AppResult::Ok((
+            instances::path_of(c, instance_id)?,
+            instances::meta_of(c, instance_id)?,
+            options::effective(c, instance_id)?,
+        ))
     })?;
+    let jvm = opts.jvm()?;
     let mc = meta
         .mc_version
         .ok_or_else(|| AppError::Invalid("Set this instance's Minecraft version first (Edit)".into()))?;
@@ -424,7 +439,7 @@ async fn launch(app: AppHandle, instance_id: i64, job_id: String, demo: bool) ->
     let id = loader::ensure(&root(&app), &mc, meta.loader, meta.loader_version.as_deref()).await?;
     let v = version(&root(&app), &id).await?;
     // Files first: they download without an account, and the token is freshest last.
-    let (java, mut vars) = prepare(&app, &job, &v, &game_dir).await?;
+    let (java, mut vars) = prepare(&app, &job, &v, &game_dir, opts.java_path.as_deref()).await?;
     job.check()?;
     let (uuid, name, token) = if demo {
         // No account at all: a placeholder player in the game's demo mode, which can't play online.
@@ -441,14 +456,44 @@ async fn launch(app: AppHandle, instance_id: i64, job_id: String, demo: bool) ->
     vars.insert("auth_access_token", token);
     vars.insert("auth_player_name", name);
     vars.insert("auth_uuid", uuid);
-    let extra: Vec<String> = DEFAULT_JVM.iter().map(|s| s.to_string()).collect();
-    let mut args = meta::command_line(&v, Platform::current(), &vars, &extra);
+    let mut args = meta::command_line(&v, Platform::current(), &vars, &jvm);
+    args.extend(opts.game());
     if demo {
         args.push("--demo".into());
     }
 
+    // Hook commands get the instance's details; never the account token.
+    let mut hook_env = opts.env.clone();
+    hook_env.extend([
+        ("INST_ID".to_string(), instance_id.to_string()),
+        ("INST_NAME".into(), meta.name.clone()),
+        ("INST_DIR".into(), game_dir.to_string_lossy().into_owned()),
+        ("INST_MC_VERSION".into(), mc.clone()),
+        ("INST_JAVA".into(), java.to_string_lossy().into_owned()),
+    ]);
+    if let Some(command) = opts.pre_launch.clone().filter(|c| !c.trim().is_empty()) {
+        job.progress(0, 0, "Pre-launch command");
+        let (app2, dir, env) = (app.clone(), game_dir.clone(), hook_env.clone());
+        let code = tokio::task::spawn_blocking(move || {
+            options::run_hook(&command, &dir, &env, |line, stderr| console(&app2, instance_id, line, stderr))
+        })
+        .await
+        .map_err(|e| AppError::Invalid(e.to_string()))??;
+        if code != 0 {
+            return Err(AppError::Invalid(format!(
+                "The pre-launch command failed (exit code {code}), so the game didn't start. Its output is in the Console tab."
+            )));
+        }
+        job.check()?;
+    }
+
     let mut cmd = Command::new(&java);
-    cmd.args(&args).current_dir(&game_dir).stdin(Stdio::null()).stdout(Stdio::piped()).stderr(Stdio::piped());
+    cmd.args(&args)
+        .current_dir(&game_dir)
+        .envs(&opts.env)
+        .stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
     #[cfg(windows)]
     {
         use std::os::windows::process::CommandExt;
@@ -462,27 +507,62 @@ async fn launch(app: AppHandle, instance_id: i64, job_id: String, demo: bool) ->
         pipe(&app, instance_id, err, true, secret.clone());
     }
     RUNNING.lock().unwrap().insert(instance_id, child);
+    let started = Instant::now();
     // Never log the command line: it carries the access token.
     logs::info(format!("started Minecraft {} for instance {instance_id}", v.id));
+    if let Err(e) = db::with(&app, |c| instances::played(c, instance_id, 0)) {
+        logs::error(format!("couldn't record the game start: {e}"));
+    }
     let _ = app.emit("game-state", GameState { instance_id, running: true, exit_code: None });
+    let window = app.get_webview_window("main");
+    match (&window, opts.on_launch) {
+        (Some(w), Some(OnLaunch::Minimize)) => drop(w.minimize()),
+        (Some(w), Some(OnLaunch::Hide)) => drop(w.hide()),
+        _ => {}
+    }
 
     let app2 = app.clone();
     std::thread::spawn(move || {
-        loop {
+        let status = loop {
             std::thread::sleep(Duration::from_millis(500));
             let mut running = RUNNING.lock().unwrap();
-            let Some(child) = running.get_mut(&instance_id) else { break };
+            let Some(child) = running.get_mut(&instance_id) else { return };
             if let Ok(Some(status)) = child.try_wait() {
                 running.remove(&instance_id);
-                drop(running);
-                logs::info(format!("Minecraft for instance {instance_id} exited with {status}"));
-                let _ = app2
-                    .emit("game-state", GameState { instance_id, running: false, exit_code: status.code() });
-                break;
+                break status;
+            }
+        };
+        logs::info(format!("Minecraft for instance {instance_id} exited with {status}"));
+        if let Err(e) =
+            db::with(&app2, |c| instances::played(c, instance_id, started.elapsed().as_secs() as i64))
+        {
+            logs::error(format!("couldn't record playtime: {e}"));
+        }
+        if let (Some(w), Some(OnLaunch::Hide)) = (&window, opts.on_launch) {
+            let _ = w.show();
+            let _ = w.set_focus();
+        }
+        let _ = app2.emit("game-state", GameState { instance_id, running: false, exit_code: status.code() });
+        if let Some(command) = opts.post_exit.filter(|c| !c.trim().is_empty()) {
+            hook_env.insert("INST_EXIT_CODE".into(), status.code().unwrap_or(-1).to_string());
+            let result = options::run_hook(&command, &game_dir, &hook_env, |line, stderr| {
+                console(&app2, instance_id, line, stderr)
+            });
+            match result {
+                Ok(0) => {}
+                Ok(code) => {
+                    console(&app2, instance_id, format!("Post-exit command exited with {code}"), true)
+                }
+                Err(e) => console(&app2, instance_id, e.to_string(), true),
             }
         }
     });
     Ok(())
+}
+
+/// A line in the instance's console that didn't come from the game (hook output, notes).
+fn console(app: &AppHandle, instance_id: i64, line: String, stderr: bool) {
+    let _ = app.emit("game-log", GameLine { instance_id, line, stderr });
 }
 
 #[tauri::command]

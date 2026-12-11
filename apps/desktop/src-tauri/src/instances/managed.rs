@@ -12,6 +12,7 @@ use crate::datadir::DataDir;
 use crate::db;
 use crate::error::{AppError, AppResult};
 use crate::jobs::Job;
+use crate::launch::options::LaunchOptions;
 use crate::{logs, util};
 
 const FILE: &str = "instance.json";
@@ -31,6 +32,13 @@ struct InstanceFile {
     created_at: i64,
     /// blank, modpack, converted
     source: String,
+    #[serde(default)]
+    options: LaunchOptions,
+    /// Seconds played in FluxWB.
+    #[serde(default)]
+    playtime: i64,
+    #[serde(default)]
+    last_played: Option<i64>,
 }
 
 pub fn root(app: &AppHandle) -> PathBuf {
@@ -66,8 +74,13 @@ pub fn unique_dir(root: &Path, name: &str) -> PathBuf {
 pub fn write(dir: &Path, meta: &Meta, source: Option<&str>) -> AppResult<()> {
     let old = read_file(dir);
     let created_at = old.as_ref().map_or_else(util::now, |f| f.created_at);
+    let (options, playtime, last_played) =
+        old.as_ref().map(|f| (f.options.clone(), f.playtime, f.last_played)).unwrap_or_default();
     let source = source.map(String::from).or(old.map(|f| f.source)).unwrap_or_else(|| "blank".into());
     let file = InstanceFile {
+        options,
+        playtime,
+        last_played,
         format: FORMAT.into(),
         schema: 1,
         name: meta.name.clone(),
@@ -77,10 +90,23 @@ pub fn write(dir: &Path, meta: &Meta, source: Option<&str>) -> AppResult<()> {
         created_at,
         source,
     };
+    save_file(dir, &file)
+}
+
+fn save_file(dir: &Path, file: &InstanceFile) -> AppResult<()> {
     let tmp = dir.join(format!("{FILE}.fluxwb-part"));
-    fs::write(&tmp, serde_json::to_vec_pretty(&file)?)?;
+    fs::write(&tmp, serde_json::to_vec_pretty(file)?)?;
     fs::rename(&tmp, dir.join(FILE))?;
     Ok(())
+}
+
+/// Copies launch options and playtime into the folder's `instance.json`, if it's a FluxWB instance.
+pub fn record(dir: &Path, options: &LaunchOptions, playtime: i64, last_played: Option<i64>) -> AppResult<()> {
+    let Some(mut file) = read_file(dir) else { return Ok(()) };
+    file.options = options.clone();
+    file.playtime = playtime;
+    file.last_played = last_played;
+    save_file(dir, &file)
 }
 
 fn read_file(dir: &Path) -> Option<InstanceFile> {
