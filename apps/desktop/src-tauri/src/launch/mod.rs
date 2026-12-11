@@ -2,6 +2,7 @@
 //! Mojang's servers into shared caches under `<data dir>/minecraft`, then the game
 //! process with its output streamed to the UI.
 
+pub mod loader;
 pub mod meta;
 
 use std::collections::{HashMap, HashSet};
@@ -21,7 +22,7 @@ use crate::datadir::DataDir;
 use crate::downloads::{self, Fetch};
 use crate::error::{AppError, AppResult};
 use crate::http::{self, CLIENT, Expect};
-use crate::instances::{self, Loader};
+use crate::instances;
 use crate::jobs::Job;
 use crate::{accounts, db, logs, settings, util};
 use meta::{Platform, Version};
@@ -103,8 +104,11 @@ struct Want {
 
 /// Downloads what's missing (size check for files already there; new files are verified).
 async fn fetch_missing(job: &Job, concurrency: u8, wants: Vec<Want>) -> AppResult<()> {
+    // The same file can be listed twice (e.g. by a loader and by vanilla); fetch it once.
+    let mut seen = HashSet::new();
     let missing: Vec<Want> = wants
         .into_iter()
+        .filter(|w| seen.insert(w.dest.clone()))
         .filter(|w| fs::metadata(&w.dest).map_or(true, |m| w.size.is_some_and(|s| s != m.len())))
         .collect();
     if missing.is_empty() {
@@ -125,11 +129,11 @@ async fn fetch_missing(job: &Job, concurrency: u8, wants: Vec<Want>) -> AppResul
     let results = downloads::fetch_all(job, concurrency, &fetches).await?;
     let mut first_error = None;
     for ((f, w), r) in fetches.iter().zip(&missing).zip(results) {
-        match r {
-            Ok(()) => fs::rename(&f.tmp, &w.dest)?,
-            Err(e) => {
-                first_error.get_or_insert(format!("{}: {e}", w.label));
-            }
+        // Every finished download is put in place or cleaned up, even after an error.
+        let placed = r.and_then(|_| Ok(fs::rename(&f.tmp, &w.dest)?));
+        if let Err(e) = placed {
+            let _ = fs::remove_file(&f.tmp);
+            first_error.get_or_insert(format!("{}: {e}", w.label));
         }
     }
     match first_error {
@@ -371,8 +375,8 @@ fn pipe(app: &AppHandle, instance_id: i64, stream: impl Read + Send + 'static, s
     });
 }
 
-/// Downloads what's missing and starts the game with the active account. Vanilla only
-/// for now: loaders come with managed instances (launcher milestone 4).
+/// Downloads what's missing (and the Fabric or Quilt loader) and starts the game with the
+/// active account.
 #[tauri::command]
 pub async fn launch_instance(app: AppHandle, instance_id: i64, job_id: String) -> AppResult<()> {
     launch(app, instance_id, job_id, false).await
@@ -395,17 +399,13 @@ async fn launch(app: AppHandle, instance_id: i64, job_id: String, demo: bool) ->
     let (game_dir, meta) = db::with(&app, |c| {
         AppResult::Ok((instances::path_of(c, instance_id)?, instances::meta_of(c, instance_id)?))
     })?;
-    if let Some(l) = meta.loader.filter(|l| *l != Loader::Vanilla) {
-        return Err(AppError::Invalid(format!(
-            "FluxWB can launch vanilla instances so far. {l:?} instances are coming with the next update."
-        )));
-    }
     let mc = meta
         .mc_version
         .ok_or_else(|| AppError::Invalid("Set this instance's Minecraft version first (Edit)".into()))?;
     util::ensure_minecraft_closed(&game_dir)?;
     let job = Job::start(&app, job_id);
-    let v = version(&root(&app), &mc).await?;
+    let id = loader::ensure(&root(&app), &mc, meta.loader, meta.loader_version.as_deref()).await?;
+    let v = version(&root(&app), &id).await?;
     // Files first: they download without an account, and the token is freshest last.
     let (java, mut vars) = prepare(&app, &job, &v, &game_dir).await?;
     job.check()?;
