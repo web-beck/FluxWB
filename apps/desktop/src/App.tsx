@@ -18,6 +18,7 @@ import { HistoryView } from "./views/HistoryView";
 import { SyncView } from "./views/SyncView";
 import { BrowseView } from "./views/BrowseView";
 import { useAutoCheck } from "./hooks/useUpdates";
+import { applyColors } from "./lib/colors";
 import { useGameEvents } from "./hooks/useGame";
 import { ConsoleView } from "./views/ConsoleView";
 import { SkinsView } from "./views/SkinsView";
@@ -25,7 +26,9 @@ import { SkinsView } from "./views/SkinsView";
 export default function App() {
   const view = useUi((s) => s.view);
   const section = useUi((s) => s.section);
-  const theme = useSettings().data?.theme;
+  const settings = useSettings().data;
+  const theme = settings?.theme;
+  const colors = settings?.colors;
   const instances = useInstances().data;
   const instance = useSelectedInstance();
   useAutoCheck();
@@ -34,6 +37,9 @@ export default function App() {
   useEffect(() => {
     if (theme) document.documentElement.dataset.theme = theme;
   }, [theme]);
+  useEffect(() => {
+    if (colors) applyColors(colors);
+  }, [colors]);
 
   // Sections that work on an instance show the instance list and header.
   const withInstances = section === "instances" || section === "browse";

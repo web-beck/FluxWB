@@ -1,4 +1,4 @@
-import { useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { ask, open } from "@tauri-apps/plugin-dialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
@@ -8,7 +8,8 @@ import { useSaveSettings, useSettings } from "../hooks/useSettings";
 import { ErrorText } from "../components/ui";
 import { PlayerHead, accountsKey, useAccounts } from "../components/Accounts";
 import { useUi } from "../store";
-import { Copy, ExternalLink } from "lucide-react";
+import { Copy, ExternalLink, RotateCcw } from "lucide-react";
+import { COLOR_KEYS, applyColors, themeColor, type ColorKey } from "../lib/colors";
 
 const CHANNELS: Channel[] = ["release", "beta", "alpha"];
 const SCHEDULES = [0, 6, 12, 24];
@@ -58,6 +59,7 @@ export function SettingsView() {
             ))}
           </div>
         </Row>
+        <CustomColors settings={settings} onSave={(colors) => update({ colors })} />
       </Section>
 
       <Section title="settings.updates">
@@ -317,6 +319,80 @@ function Row({ label, hint, children }: { label: string; hint?: string; children
         {hint && <div className="mt-0.5 text-xs text-muted">{hint}</div>}
       </div>
       {children}
+    </div>
+  );
+}
+
+/** Color pickers over the theme; changes show at once and save shortly after. */
+function CustomColors({
+  settings,
+  onSave,
+}: {
+  settings: Settings;
+  onSave: (colors: Settings["colors"]) => void;
+}) {
+  const [draft, setDraft] = useState(settings.colors);
+  const timer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(timer.current), []);
+
+  const change = (next: Settings["colors"]) => {
+    setDraft(next);
+    applyColors(next);
+    window.clearTimeout(timer.current);
+    timer.current = window.setTimeout(() => onSave(next), 300);
+  };
+  const set = (key: ColorKey, value: string | null) => {
+    change(Object.fromEntries(Object.entries({ ...draft, [key]: value }).filter(([, v]) => v)));
+  };
+  const custom = Object.keys(draft).length > 0;
+
+  return (
+    <div className="py-3">
+      <div className="flex items-center justify-between gap-6">
+        <div>
+          <div className="text-sm">{t("settings.colors")}</div>
+          <div className="mt-0.5 text-xs text-muted">{t("settings.colors.hint")}</div>
+        </div>
+        {custom && (
+          <button
+            type="button"
+            onClick={() => change({})}
+            className="flex items-center gap-1.5 rounded-md border border-line px-3 py-1 text-sm hover:bg-raised"
+          >
+            <RotateCcw className="size-3.5" aria-hidden />
+            {t("settings.colors.reset")}
+          </button>
+        )}
+      </div>
+      <div className="mt-3 grid grid-cols-4 gap-2">
+        {COLOR_KEYS.map((key) => {
+          const value = draft[key];
+          const label = t(`settings.color.${key}`);
+          return (
+            <div key={key} className="flex items-center gap-2 rounded-md border border-line px-2 py-1.5">
+              <input
+                type="color"
+                aria-label={label}
+                value={value ?? themeColor(settings.theme, key)}
+                onChange={(e) => set(key, e.target.value)}
+                className="size-7 shrink-0 cursor-pointer rounded border-0 bg-transparent p-0"
+              />
+              <span className={`min-w-0 flex-1 truncate text-xs ${value ? "" : "text-muted"}`}>{label}</span>
+              {value && (
+                <button
+                  type="button"
+                  onClick={() => set(key, null)}
+                  aria-label={t("settings.colors.resetOne", { name: label })}
+                  title={t("settings.colors.resetOne", { name: label })}
+                  className="rounded p-0.5 text-muted hover:bg-raised hover:text-fg"
+                >
+                  <RotateCcw className="size-3" aria-hidden />
+                </button>
+              )}
+            </div>
+          );
+        })}
+      </div>
     </div>
   );
 }

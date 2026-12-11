@@ -1,4 +1,5 @@
 import { invoke } from "@tauri-apps/api/core";
+import type { ColorKey } from "./colors";
 
 // Mirrors the Rust command types in src-tauri/src.
 export type Theme = "dark" | "light";
@@ -13,6 +14,8 @@ export interface Settings {
   /** Which copy to show when a project is on both Modrinth and CurseForge. */
   preferSource: "modrinth" | "curseforge";
   notifyUpdates: boolean;
+  /** Custom colors over the theme, keyed by ColorKey (lib/colors.ts). */
+  colors: Partial<Record<ColorKey, string>>;
 }
 
 export interface SecretStatus {

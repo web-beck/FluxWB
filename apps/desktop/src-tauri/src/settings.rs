@@ -1,3 +1,5 @@
+use std::collections::BTreeMap;
+
 use rusqlite::{Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use tauri::State;
@@ -48,6 +50,15 @@ pub struct Settings {
     pub prefer_source: Source,
     /// A system notification when a scheduled or launch check finds updates.
     pub notify_updates: bool,
+    /// Custom colors over the theme, e.g. `accent` → `#3a8ef0`. Keys are in [`COLOR_KEYS`].
+    pub colors: BTreeMap<String, String>,
+}
+
+/// The theme colors that can be overridden; each is the CSS variable `--<key>`.
+pub const COLOR_KEYS: [&str; 8] = ["bg", "surface", "raised", "line", "fg", "muted", "accent", "danger"];
+
+fn is_hex_color(s: &str) -> bool {
+    s.len() == 7 && s.starts_with('#') && s[1..].bytes().all(|b| b.is_ascii_hexdigit())
 }
 
 impl Default for Settings {
@@ -60,6 +71,7 @@ impl Default for Settings {
             auto_check_hours: 0,
             prefer_source: Source::Modrinth,
             notify_updates: false,
+            colors: BTreeMap::new(),
         }
     }
 }
@@ -74,6 +86,12 @@ impl Settings {
         }
         if self.prefer_source == Source::GitHub {
             return Err(AppError::Invalid("Prefer Modrinth or CurseForge".into()));
+        }
+        // The values end up in CSS, so only plain #rrggbb colors for known keys.
+        for (key, value) in &self.colors {
+            if !COLOR_KEYS.contains(&key.as_str()) || !is_hex_color(value) {
+                return Err(AppError::Invalid(format!("Invalid color {key}: {value}")));
+            }
         }
         Ok(())
     }
@@ -132,6 +150,14 @@ mod tests {
         let conn = crate::db::memory();
         assert!(save(&conn, &Settings { download_concurrency: 0, ..Default::default() }).is_err());
         assert!(save(&conn, &Settings { allowed_channels: vec![], ..Default::default() }).is_err());
+        let colors = |k: &str, v: &str| Settings {
+            colors: BTreeMap::from([(k.to_string(), v.to_string())]),
+            ..Default::default()
+        };
+        assert!(save(&conn, &colors("accent", "#3A8ef0")).is_ok());
+        assert!(save(&conn, &colors("accent", "red; x: y")).is_err());
+        assert!(save(&conn, &colors("accent", "#3a8ef")).is_err());
+        assert!(save(&conn, &colors("font", "#3a8ef0")).is_err());
     }
 
     #[test]

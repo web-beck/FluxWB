@@ -279,17 +279,17 @@ export function LibraryView({ instance }: { instance: Instance }) {
         </div>
       )}
 
-      <div className="flex-1 overflow-y-auto px-4 py-2">
+      <div className="flex-1 overflow-y-auto px-4 pb-2">
         {query.data && shown.length === 0 && (
           <p className="p-6 text-center text-sm text-muted">
             {t(search ? "library.noMatch" : "library.empty")}
           </p>
         )}
         {shown.length > 0 && (
-          <table className="w-full border-separate border-spacing-0 text-sm">
-            <thead className="sticky top-0 z-10 bg-bg text-left text-xs text-muted">
+          <table className="w-full table-fixed border-separate border-spacing-0 text-sm">
+            <thead className="sticky top-0 z-10 bg-bg text-left text-[11px] tracking-wide text-muted uppercase [&_th]:border-b [&_th]:border-line">
               <tr>
-                <th className="w-8 py-2 pl-2">
+                <th className="w-10 py-2.5 pl-2">
                   <input
                     type="checkbox"
                     aria-label={t("library.selectAll")}
@@ -300,14 +300,14 @@ export function LibraryView({ instance }: { instance: Instance }) {
                     }
                   />
                 </th>
-                <th className="py-2 pl-2 font-medium">
+                <th className="py-2.5 pl-2 font-medium">
                   <button type="button" onClick={() => setSortDesc(!sortDesc)} className="hover:text-fg">
                     {t("library.col.name")} {sortDesc ? "↓" : "↑"}
                   </button>
                 </th>
-                <th className="py-2 font-medium">{t("library.col.version")}</th>
-                <th className="py-2 font-medium">{t("library.col.source")}</th>
-                <th className="w-14 py-2 font-medium">{t("library.col.enabled")}</th>
+                <th className="w-64 py-2.5 pr-3 font-medium">{t("library.col.version")}</th>
+                <th className="w-28 py-2.5 font-medium">{t("library.col.source")}</th>
+                <th className="w-16 py-2.5 font-medium">{t("library.col.enabled")}</th>
                 <th className="w-28" />
               </tr>
             </thead>
@@ -507,7 +507,7 @@ function Row({
           </div>
         </div>
       </td>
-      <td className="max-w-56 border-b border-line py-2 pr-3">
+      <td className="border-b border-line py-2 pr-3">
         <div className="truncate">{versionLabel(i)}</div>
         {update && !update.pinned && !update.blocked && (
           <button
