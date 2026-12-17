@@ -81,13 +81,13 @@ export function FriendsView() {
         </div>
       </div>
     );
-  return <SocialPanel />;
+  return <SocialPanel key={account.data.id} accountId={account.data.id} />;
 }
 
-function SocialPanel() {
+function SocialPanel({ accountId }: { accountId: string }) {
   const qc = useQueryClient();
   const social = useQuery({
-    queryKey: ["social"],
+    queryKey: ["social", accountId],
     queryFn: () => call<Social>("GET", "/social"),
     // Presence changes as friends play; the app reports every 30 s.
     refetchInterval: 20_000,
@@ -170,6 +170,7 @@ function SocialPanel() {
       <main className="min-h-0 min-w-0 overflow-y-auto">
         {chatWith ? (
           <Chat
+            accountId={accountId}
             key={chatWith.id}
             friend={chatWith}
             onClose={() => setChatId(null)}
@@ -268,18 +269,20 @@ function Search({ onAdded }: { onAdded: () => void }) {
 }
 
 function Chat({
+  accountId,
   friend,
   onClose,
   onRemove,
   onBlock,
 }: {
+  accountId: string;
   friend: Friend;
   onClose: () => void;
   onRemove: () => void;
   onBlock: () => void;
 }) {
   const qc = useQueryClient();
-  const key = ["messages", friend.id];
+  const key = ["social", accountId, "messages", friend.id];
   const messages = useQuery({
     queryKey: key,
     queryFn: () => call<Message[]>("GET", `/messages${rel(friend.id)}`),
@@ -296,8 +299,8 @@ function Chat({
   useEffect(() => {
     log.current?.scrollTo({ top: log.current.scrollHeight });
     // Reading marks them read, so the unread badge goes.
-    if (count) void qc.invalidateQueries({ queryKey: ["social"] });
-  }, [count, qc]);
+    if (count) void qc.invalidateQueries({ queryKey: ["social", accountId], exact: true });
+  }, [count, qc, accountId]);
   const join = useJoin();
 
   return (
@@ -309,7 +312,7 @@ function Chat({
           <div className="truncate text-xs text-muted">{activity(friend)}</div>
         </div>
         {friend.presence.status === "in_game" && friend.presence.server && (
-          <Button variant="primary" disabled={join.busy} onClick={() => join.start(friend)}>
+          <Button variant="primary" disabled={join.busy} onClick={() => void join.start(friend)}>
             <Play className="mr-1.5 inline size-3.5" aria-hidden />
             {t("friends.join")}
           </Button>
@@ -380,7 +383,7 @@ function useJoin() {
   const { selectedInstanceId, selectInstance, setView } = useUi();
   const { jobId, progress, run } = useJob();
   const [error, setError] = useState<string | null>(null);
-  const start = (f: Friend) => {
+  const start = async (f: Friend) => {
     const p = f.presence;
     const server = p.server;
     const usable = instances.filter((i) => !i.missing);
@@ -389,6 +392,10 @@ function useJoin() {
       usable.find((i) => i.id === selectedInstanceId);
     if (!inst || !server) return setError(t("friends.join.noInstance", { version: p.mcVersion ?? "?" }));
     setError(null);
+    if (
+      !(await ask(t("friends.join.confirm", { server, instance: inst.name }), { okLabel: t("friends.join") }))
+    )
+      return;
     run((id) => api.launchInstance(inst.id, id, { type: "server", address: server }))
       .then(() => {
         selectInstance(inst.id);
@@ -417,9 +424,16 @@ function useJoin() {
 
 function Settings({ social, act }: { social: Social; act: (f: () => Promise<unknown>) => void }) {
   const [username, setUsername] = useState(social.me.username ?? "");
-  const privacy = social.me.privacy;
-  const setPrivacy = (change: Partial<Privacy>) =>
-    act(() => call("PUT", "/me/privacy", { ...privacy, ...change }));
+  const [privacy, setLocalPrivacy] = useState(social.me.privacy);
+  const writes = useRef<Promise<unknown>>(Promise.resolve());
+  const setPrivacy = (change: Partial<Privacy>) => {
+    const next = { ...privacy, ...change };
+    setLocalPrivacy(next);
+    // One write at a time, each carrying every setting, so a quick second change can't undo the first.
+    act(
+      () => (writes.current = writes.current.catch(() => null).then(() => call("PUT", "/me/privacy", next))),
+    );
+  };
   const row = "flex items-center justify-between gap-4 py-2.5 text-sm";
   return (
     <div className="mx-auto max-w-2xl space-y-6 px-6 py-5">

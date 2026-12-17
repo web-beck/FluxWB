@@ -730,5 +730,6 @@
   "friends.error.not_accepting": "They aren't accepting friend requests right now.",
   "friends.error.not_friends": "You can only message friends.",
   "friends.error.not_found": "That person doesn't exist anymore.",
-  "friends.searchHint": "Search by username or Minecraft name"
+  "friends.searchHint": "Search by username or Minecraft name",
+  "friends.join.confirm": "Join {server} with {instance}? The server will see your Minecraft name and IP address."
 }

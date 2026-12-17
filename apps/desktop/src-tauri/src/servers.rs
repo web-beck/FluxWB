@@ -133,7 +133,10 @@ pub(crate) fn split_address(address: &str) -> AppResult<(String, u16)> {
         }
     };
     let port = port.map_or(Ok(DEFAULT_PORT), |p| p.parse().map_err(|_| bad()))?;
-    if host.is_empty() { Err(bad()) } else { Ok((host.to_string(), port)) }
+    // Host names and IP literals only: addresses can come from friends and end up as game
+    // arguments, so nothing that could pass for an option (a leading '-') or carry spaces.
+    let plain = host.chars().all(|c| c.is_ascii_alphanumeric() || ".-_:".contains(c));
+    if host.is_empty() || host.starts_with('-') || !plain { Err(bad()) } else { Ok((host.to_string(), port)) }
 }
 
 fn varint(out: &mut Vec<u8>, v: i32) {
@@ -316,6 +319,9 @@ mod tests {
         assert_eq!(split_address("[::1]:7").unwrap(), ("::1".into(), 7));
         assert_eq!(split_address("::1").unwrap(), ("::1".into(), 25565));
         assert!(split_address("host:abc").is_err() && split_address(":1").is_err());
+        for odd in ["--demo", "-x.example", "a b.example", "evil.example --demo", "x\n.example"] {
+            assert!(split_address(odd).is_err(), "{odd}");
+        }
     }
 
     #[test]
