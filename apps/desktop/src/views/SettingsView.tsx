@@ -4,7 +4,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { ask } from "../components/ConfirmDialog";
 import { openUrl } from "@tauri-apps/plugin-opener";
 import { api, type Channel, type SecretName, type Settings } from "../lib/api";
-import { t, type MessageKey } from "../lib/i18n";
+import { formatBytes, t, type MessageKey } from "../lib/i18n";
 import { useSaveSettings, useSettings } from "../hooks/useSettings";
 import { ErrorText } from "../components/ui";
 import { PlayerHead, accountsKey, useAccounts } from "../components/Accounts";
@@ -12,6 +12,8 @@ import { useUi } from "../store";
 import { BUILT_IN, LaunchOptionsForm } from "../components/LaunchOptionsForm";
 import { Copy, ExternalLink, RotateCcw } from "lucide-react";
 import { COLOR_KEYS, applyColors, themeColor, type ColorKey } from "../lib/colors";
+import { getVersion } from "@tauri-apps/api/app";
+import { checkForUpdate, installUpdate, useAppUpdate } from "../hooks/useAppUpdate";
 
 const CHANNELS: Channel[] = ["release", "beta", "alpha"];
 const SCHEDULES = [0, 6, 12, 24];
@@ -179,6 +181,47 @@ export function SettingsView() {
       <Section title="settings.storage">
         <DataDirRow />
       </Section>
+
+      <Section title="appUpdate.section" hint="appUpdate.hint">
+        <AppVersionRow />
+      </Section>
+    </div>
+  );
+}
+
+/** FluxWB's version, and a manual check for a newer release. */
+function AppVersionRow() {
+  const version = useQuery({ queryKey: ["appVersion"], queryFn: getVersion, staleTime: Infinity });
+  const { status, update, done, total, error } = useAppUpdate();
+  const state =
+    status === "checking"
+      ? t("appUpdate.checking")
+      : status === "downloading"
+        ? t("appUpdate.downloading", {
+            version: update?.version ?? "",
+            done: formatBytes(done),
+            total: formatBytes(total),
+          })
+        : status === "ready"
+          ? t("appUpdate.ready", { version: update?.version ?? "" })
+          : status === "latest"
+            ? t("appUpdate.latest")
+            : undefined;
+  return (
+    <div className="py-3">
+      <Row label={t("appUpdate.version", { version: version.data ?? "…" })} hint={state}>
+        {status === "ready" ? (
+          <SmallButton onClick={() => void installUpdate()}>{t("appUpdate.restart")}</SmallButton>
+        ) : (
+          <SmallButton
+            disabled={status === "checking" || status === "downloading"}
+            onClick={() => void checkForUpdate()}
+          >
+            {t("appUpdate.check")}
+          </SmallButton>
+        )}
+      </Row>
+      {status === "error" && <ErrorText>{t("appUpdate.failed", { error: error ?? "" })}</ErrorText>}
     </div>
   );
 }

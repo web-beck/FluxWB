@@ -38,11 +38,27 @@ jobs:
       - run: pnpm lint && pnpm typecheck && pnpm test
       - run: cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
 
+      # The tag message is the release notes, shown in the app as "What's new" (git tag -a v1.2.3 -m "...").
+      - name: Release notes from the tag
+        id: notes
+        shell: bash
+        run: |
+          git fetch --force origin "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
+          { echo "body<<NOTES_END"; git tag -l --format="%(contents)" "$GITHUB_REF_NAME"; echo "NOTES_END"; } >> "$GITHUB_OUTPUT"
+
+      # Builds the installers and signs the update files with the key from the repo's secrets. The draft
+      # release gets latest.json, which installed apps read once the release is published.
       - uses: tauri-apps/tauri-action@v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          TAURI_SIGNING_PRIVATE_KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+          TAURI_SIGNING_PRIVATE_KEY_PASSWORD: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY_PASSWORD }}
         with:
           projectPath: apps/desktop
+          args: --config src-tauri/tauri.release.conf.json
           tagName: ${{ github.ref_name }}
           releaseName: FluxWB ${{ github.ref_name }}
+          releaseBody: ${{ steps.notes.outputs.body }}
           releaseDraft: true
+          includeUpdaterJson: true
+          updaterJsonPreferNsis: true

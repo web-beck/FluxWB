@@ -744,5 +744,18 @@
   "friends.report.block": "Also block them",
   "friends.report.fine": "FluxWB's admins will see this message and your note. The sender isn't told who reported it.",
   "friends.report.done": "Reported. Thanks for telling us.",
-  "friends.report.doneBlocked": "Reported, and they're blocked."
+  "friends.report.doneBlocked": "Reported, and they're blocked.",
+  "appUpdate.section": "FluxWB",
+  "appUpdate.hint": "New versions download in the background from FluxWB's GitHub releases; installing one restarts FluxWB.",
+  "appUpdate.version": "Version {version}",
+  "appUpdate.check": "Check for updates",
+  "appUpdate.checking": "Checking for updates…",
+  "appUpdate.downloading": "Downloading FluxWB {version} ({done} of {total})…",
+  "appUpdate.ready": "FluxWB {version} is ready to install.",
+  "appUpdate.latest": "You have the latest version.",
+  "appUpdate.failed": "Couldn't update: {error}",
+  "appUpdate.notes": "What's new",
+  "appUpdate.later": "Later",
+  "appUpdate.restart": "Restart to update",
+  "appUpdate.closeGame": "Close Minecraft first"
 }

@@ -28,6 +28,8 @@ import { InstanceSettingsView } from "./views/InstanceSettingsView";
 import { ServersView } from "./views/ServersView";
 import { WorldsView } from "./views/WorldsView";
 import { FriendsView } from "./views/FriendsView";
+import { UpdateBanner } from "./components/UpdateBanner";
+import { useAutoAppUpdate } from "./hooks/useAppUpdate";
 
 export default function App() {
   const view = useUi((s) => s.view);
@@ -39,6 +41,7 @@ export default function App() {
   const instance = useSelectedInstance();
   useAutoCheck();
   useGameEvents();
+  useAutoAppUpdate();
 
   useEffect(() => {
     if (theme) document.documentElement.dataset.theme = theme;
@@ -72,6 +75,7 @@ export default function App() {
       <NavRail />
       {withInstances && <Sidebar />}
       <div className="flex min-w-0 flex-1 flex-col">
+        <UpdateBanner />
         {withInstances && <TopBar />}
         <main className="flex-1 overflow-y-auto">{content}</main>
       </div>
