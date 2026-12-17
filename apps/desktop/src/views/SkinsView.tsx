@@ -496,7 +496,18 @@ function Capes() {
       {capes.data?.length === 0 && <p className="text-xs text-muted">{t("skins.capes.none")}</p>}
       <ul className="space-y-1">
         {capes.data?.map((c) => (
-          <li key={c.id} className="flex items-center gap-2 text-sm">
+          <li key={c.id} className="flex items-center gap-3 text-sm">
+            {/* The cape's front: 10×16 at (1,1) of the 64×32 texture; percentages fit any texture scale. */}
+            <span
+              aria-hidden
+              className={`h-12 w-[30px] shrink-0 rounded-sm bg-raised ${c.active ? "ring-2 ring-accent" : ""}`}
+              style={{
+                backgroundImage: `url("${c.url}")`,
+                backgroundSize: "640% 200%",
+                backgroundPosition: `${100 / 54}% ${100 / 16}%`,
+                imageRendering: "pixelated",
+              }}
+            />
             <span className="min-w-0 flex-1 truncate">{c.alias}</span>
             {c.active ? (
               <Button onClick={() => set.mutate(null)} disabled={set.isPending}>
