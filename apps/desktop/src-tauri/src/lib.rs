@@ -15,10 +15,12 @@ mod logs;
 #[cfg(test)]
 mod mock_http;
 mod nbt;
+mod news;
 mod presence;
 mod presets;
 mod problems;
 mod recommend;
+mod screenshots;
 mod secrets;
 mod servers;
 mod settings;
@@ -134,6 +136,8 @@ pub fn run() {
             links::github_unlink,
             transfer::export_instance,
             transfer::import_mrpack,
+            transfer::search_modpacks,
+            transfer::install_modpack,
             sync::sync_preview,
             sync::sync_apply,
             sync::list_sync_profiles,
@@ -184,6 +188,12 @@ pub fn run() {
             servers::list_servers,
             servers::save_servers,
             servers::ping_server,
+            servers::list_favorite_servers,
+            servers::set_favorite_server,
+            news::minecraft_news,
+            news::patch_notes,
+            screenshots::list_screenshots,
+            screenshots::trash_screenshot,
         ])
         .run(tauri::generate_context!())
         .expect("error while running FluxWB");

@@ -1,24 +1,17 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { open as pickFile } from "@tauri-apps/plugin-dialog";
-import { api, type InstallRoot, type Instance, type Loader } from "../lib/api";
-import { t, type MessageKey } from "../lib/i18n";
+import { api, type Hit, type InstallRoot, type Instance, type Loader } from "../lib/api";
+import { compact, t, type MessageKey } from "../lib/i18n";
 import { useInstances } from "../hooks/useInstances";
 import { useJobProgress } from "../hooks/useContent";
 import { useUi } from "../store";
 import { Modal } from "./Modal";
-import { Button, ErrorText, Progress, inputClass } from "./ui";
+import { Button, ErrorText, InstanceIcon, Progress, inputClass } from "./ui";
 
 type Tab = "custom" | "preset" | "modpack" | "share" | "import";
 const TABS: Tab[] = ["custom", "preset", "modpack", "share", "import"];
-// Forge and NeoForge need their installers run; they come in a later update.
-const LOADERS: { id: Loader; ready: boolean }[] = [
-  { id: "vanilla", ready: true },
-  { id: "fabric", ready: true },
-  { id: "quilt", ready: true },
-  { id: "neoforge", ready: false },
-  { id: "forge", ready: false },
-];
+const LOADERS: Loader[] = ["vanilla", "fabric", "quilt", "neoforge", "forge"];
 
 /** Built-in starters: Modrinth projects, resolved for the chosen version and loader. */
 const STARTERS: { id: string; label: MessageKey; slugs: string[] }[] = [
@@ -55,6 +48,15 @@ function Create({ first }: { first: boolean }) {
   const presets = useQuery({ queryKey: ["presets"], queryFn: api.listPresets });
   const [preset, setPreset] = useState("starter:performance");
   const [file, setFile] = useState<string | null>(null);
+  const [pack, setPack] = useState<Hit | null>(null);
+  const [query, setQuery] = useState("");
+  const [searched, setSearched] = useState("");
+  const packs = useQuery({
+    queryKey: ["modpackSearch", searched],
+    queryFn: () => api.searchModpacks(searched),
+    enabled: tab === "modpack",
+    staleTime: 5 * 60_000,
+  });
   const instances = useInstances().data ?? [];
   const [jobId, setJobId] = useState<string | null>(null);
   const progress = useJobProgress(jobId);
@@ -89,8 +91,11 @@ function Create({ first }: { first: boolean }) {
       const notes: string[] = [];
       let instance: Instance;
       if (tab === "modpack") {
-        if (!file) throw new Error(t("create.modpack.none"));
-        const res = await withJob(t("create.step.modpack"), (id) => api.importMrpack(id, file, null, null));
+        const res = await withJob(t("create.step.modpack"), (id) => {
+          if (pack) return api.installModpack(id, pack.id);
+          if (file) return api.importMrpack(id, file, null, null);
+          throw new Error(t("create.modpack.none"));
+        });
         await qc.invalidateQueries({ queryKey: ["instances"] });
         const list = await api.listInstances();
         instance = list.find((i) => i.id === res.instanceId) as Instance;
@@ -217,9 +222,8 @@ function Create({ first }: { first: boolean }) {
           className={`${selectClass} mt-1`}
         >
           {LOADERS.map((l) => (
-            <option key={l.id} value={l.id} disabled={!l.ready}>
-              {t(`loader.${l.id}`)}
-              {l.ready ? "" : ` (${t("create.later")})`}
+            <option key={l} value={l}>
+              {t(`loader.${l}`)}
             </option>
           ))}
         </select>
@@ -279,7 +283,11 @@ function Create({ first }: { first: boolean }) {
               onClick={() =>
                 void pickFile({
                   filters: [{ name: t("import.modpacks"), extensions: ["mrpack", "zip"] }],
-                }).then((f) => typeof f === "string" && setFile(f))
+                }).then((f) => {
+                  if (typeof f !== "string") return;
+                  setFile(f);
+                  setPack(null);
+                })
               }
             >
               {t("import.choose")}
@@ -287,6 +295,54 @@ function Create({ first }: { first: boolean }) {
             <span className="truncate text-xs text-muted">{file ?? t("import.none")}</span>
           </div>
           <p className="text-xs text-muted">{t("create.modpack.hint")}</p>
+          <form
+            className="flex gap-2 pt-2"
+            onSubmit={(e) => {
+              e.preventDefault();
+              setSearched(query.trim());
+            }}
+          >
+            <input
+              className={inputClass}
+              placeholder={t("create.modpack.search")}
+              aria-label={t("create.modpack.search")}
+              value={query}
+              onChange={(e) => setQuery(e.target.value)}
+            />
+            <Button type="submit" className="shrink-0">
+              {t("worlds.datapacks.find")}
+            </Button>
+          </form>
+          {packs.error && <ErrorText>{String(packs.error)}</ErrorText>}
+          <ul className="max-h-64 space-y-1 overflow-y-auto">
+            {packs.data?.length === 0 && (
+              <li className="text-xs text-muted">{t("create.modpack.noResults")}</li>
+            )}
+            {packs.data?.map((h) => (
+              <li key={h.id}>
+                <button
+                  type="button"
+                  aria-pressed={pack?.id === h.id}
+                  onClick={() => {
+                    setPack(h);
+                    setFile(null);
+                  }}
+                  className={`flex w-full items-center gap-3 rounded-md px-2 py-1.5 text-left ${
+                    pack?.id === h.id ? "bg-raised ring-1 ring-accent" : "hover:bg-raised"
+                  }`}
+                >
+                  <InstanceIcon name={h.title} url={h.iconUrl} size="size-8" />
+                  <span className="min-w-0 flex-1">
+                    <span className="block truncate text-sm">
+                      {h.title} <span className="text-xs text-muted">{h.author}</span>
+                    </span>
+                    <span className="block truncate text-xs text-muted">{h.description}</span>
+                  </span>
+                  <span className="shrink-0 text-xs text-muted">{compact.format(h.downloads)}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
         </div>
       )}
 
@@ -317,7 +373,7 @@ function Create({ first }: { first: boolean }) {
           <Button onClick={() => openDialog(null)}>{t("action.cancel")}</Button>
           <Button
             variant="primary"
-            disabled={(tab !== "modpack" && !version) || (tab === "modpack" && !file)}
+            disabled={(tab !== "modpack" && !version) || (tab === "modpack" && !file && !pack)}
             onClick={() => run.mutate()}
           >
             {t("create.create")}

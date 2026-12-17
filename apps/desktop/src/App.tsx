@@ -28,6 +28,8 @@ import { InstanceSettingsView } from "./views/InstanceSettingsView";
 import { ServersView } from "./views/ServersView";
 import { WorldsView } from "./views/WorldsView";
 import { FriendsView } from "./views/FriendsView";
+import { HomeView } from "./views/HomeView";
+import { ScreenshotsView } from "./views/ScreenshotsView";
 import { UpdateBanner } from "./components/UpdateBanner";
 import { useAutoAppUpdate } from "./hooks/useAppUpdate";
 
@@ -55,8 +57,9 @@ export default function App() {
   let content;
   if (section === "settings") content = <SettingsView />;
   else if (section === "logs") content = <LogsView />;
-  else if (section === "home") content = <ComingSoon section="home" milestone={9} />;
+  else if (section === "home") content = <HomeView />;
   else if (section === "skins") content = <SkinsView />;
+  else if (section === "screenshots") content = <ScreenshotsView />;
   else if (section === "friends") content = <FriendsView />;
   else if (instances?.length === 0) content = <Welcome />;
   else if (!instance) content = <Hint text={t("library.pick")} />;
@@ -102,19 +105,6 @@ function Welcome() {
           <Button onClick={() => openDialog("scan")}>{t("welcome.scan")}</Button>
           <Button onClick={() => openDialog("add")}>{t("welcome.add")}</Button>
         </div>
-      </div>
-    </div>
-  );
-}
-
-/** A section that later milestones fill in. */
-function ComingSoon({ section, milestone }: { section: "home"; milestone: number }) {
-  return (
-    <div className="grid h-full place-items-center p-8">
-      <div className="max-w-md text-center">
-        <h2 className="text-lg font-semibold">{t(`nav.${section}`)}</h2>
-        <p className="mt-2 text-sm text-muted">{t(`soon.${section}`)}</p>
-        <p className="mt-1 text-xs text-muted">{t("soon.milestone", { n: milestone })}</p>
       </div>
     </div>
   );

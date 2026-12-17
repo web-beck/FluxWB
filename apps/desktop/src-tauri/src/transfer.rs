@@ -11,6 +11,7 @@ use tauri::{AppHandle, Manager};
 use zip::ZipArchive;
 use zip::write::SimpleFileOptions;
 
+use crate::browse::Hit;
 use crate::content::{self, Item, Kind, Source};
 use crate::datadir::DataDir;
 use crate::db;
@@ -20,7 +21,7 @@ use crate::http::Expect;
 use crate::instances::{self, Launcher, Loader, Meta};
 use crate::jobs::Job;
 use crate::snapshots::{Entry, Recorder};
-use crate::sources::{curseforge, modrinth};
+use crate::sources::{VersionInfo, curseforge, modrinth};
 use crate::{settings, sync, util};
 
 /// Hosts a `.mrpack` may download from (Modrinth's format rules).
@@ -701,6 +702,54 @@ pub async fn add_files(app: AppHandle, instance_id: i64, paths: Vec<String>) -> 
     }
     let snapshot_id = db::with(&app, |c| rec.finish(c))?;
     Ok(BatchResult { snapshot_id, done, failed })
+}
+
+/// Modrinth modpacks, most downloaded first when there's no query.
+#[tauri::command]
+pub async fn search_modpacks(query: String, offset: u32) -> AppResult<Vec<Hit>> {
+    let facets = vec![vec!["project_type:modpack".to_string()]];
+    let index = if query.trim().is_empty() { "downloads" } else { "relevance" };
+    let r = modrinth::search(&query, &facets, index, offset, 20).await?;
+    Ok(r.hits.into_iter().map(Hit::from_modrinth_hit).collect())
+}
+
+/// Downloads a Modrinth modpack's newest release and installs it as a new FluxWB instance.
+#[tauri::command]
+pub async fn install_modpack(app: AppHandle, job_id: String, project_id: String) -> AppResult<ImportResult> {
+    let file = {
+        let job = Job::start(&app, job_id.clone());
+        download_modpack(&app, &job, &project_id).await?
+    };
+    let res = import_mrpack(app, job_id, file.to_string_lossy().into_owned(), None, None).await;
+    let _ = fs::remove_file(&file);
+    res
+}
+
+async fn download_modpack(app: &AppHandle, job: &Job, project_id: &str) -> AppResult<PathBuf> {
+    if project_id.is_empty() || !project_id.chars().all(|c| c.is_ascii_alphanumeric() || c == '-' || c == '_')
+    {
+        return Err(AppError::Invalid("Unknown modpack".into()));
+    }
+    job.progress(0, 0, "Finding the newest version");
+    let versions = modrinth::project_versions(project_id, &[], &[]).await?;
+    // Modrinth lists newest first; take the newest release, else the newest of any kind.
+    let info = versions
+        .iter()
+        .filter(|v| v.version_type == "release")
+        .chain(&versions)
+        .filter_map(VersionInfo::from_modrinth)
+        .find(|v| {
+            v.file_name.ends_with(".mrpack")
+                && v.download_url.as_deref().is_some_and(|u| u.starts_with("https://cdn.modrinth.com/"))
+        })
+        .ok_or_else(|| AppError::Invalid("This modpack has no file FluxWB can install".into()))?;
+    let dir = app.state::<DataDir>().current.join("modpacks");
+    fs::create_dir_all(&dir)?;
+    let fetch = Fetch::from_version(&info.file_name, &dir, &info)?;
+    downloads::fetch_all(job, 1, std::slice::from_ref(&fetch)).await?.pop().expect("one result")?;
+    let file = util::child(&dir, &info.file_name)?;
+    fs::rename(&fetch.tmp, &file)?;
+    Ok(file)
 }
 
 #[cfg(test)]

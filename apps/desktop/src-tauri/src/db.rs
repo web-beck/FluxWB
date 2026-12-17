@@ -111,6 +111,14 @@ const MIGRATIONS: &[&str] = &[
      ALTER TABLE instances ADD COLUMN last_played INTEGER;",
     // An icon the user picked, as a data URL; it wins over the launcher's own icon.
     "ALTER TABLE instances ADD COLUMN custom_icon TEXT;",
+    // Servers starred for the Home screen, with the instance to join them with.
+    "CREATE TABLE favorite_servers (
+        instance_id INTEGER NOT NULL,
+        address TEXT NOT NULL,
+        name TEXT NOT NULL,
+        added_at INTEGER NOT NULL,
+        PRIMARY KEY (instance_id, address)
+    );",
 ];
 
 pub fn open(path: &Path) -> AppResult<Connection> {

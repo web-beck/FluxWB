@@ -127,15 +127,6 @@ pub fn detect(dir: &Path) -> Option<Meta> {
     })
 }
 
-fn check_loader(loader: Option<Loader>) -> AppResult<()> {
-    match loader {
-        Some(Loader::Forge | Loader::NeoForge) => {
-            Err(AppError::Invalid("Forge and NeoForge instances are coming in a later update.".into()))
-        }
-        _ => Ok(()),
-    }
-}
-
 fn add(app: &AppHandle, dir: &Path, meta: &Meta) -> AppResult<Instance> {
     db::with(app, |c| {
         let id = super::create(c, dir, meta)?;
@@ -163,7 +154,6 @@ pub fn create_instance(
     if mc_version.trim().is_empty() {
         return Err(AppError::Invalid("Pick a Minecraft version".into()));
     }
-    check_loader(loader)?;
     let dir = unique_dir(&root(&app), &name);
     fs::create_dir_all(dir.join("mods"))?;
     let meta = Meta {
@@ -193,7 +183,6 @@ pub async fn convert_instance(app: AppHandle, instance_id: i64, job_id: String) 
     if meta.launcher == Launcher::FluxWb {
         return Err(AppError::Invalid("This is already a FluxWB instance".into()));
     }
-    check_loader(meta.loader)?;
     let dir = unique_dir(&root(&app), &meta.name);
     job.progress(0, 0, "Copying files");
     let (src, dest) = (from.clone(), dir.clone());

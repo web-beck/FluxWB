@@ -1,4 +1,14 @@
-import { Boxes, Compass, Home, ScrollText, Settings, Shirt, Users, type LucideIcon } from "lucide-react";
+import {
+  Boxes,
+  Compass,
+  Home,
+  Images,
+  ScrollText,
+  Settings,
+  Shirt,
+  Users,
+  type LucideIcon,
+} from "lucide-react";
 import { t } from "../lib/i18n";
 import { useUi, type Section } from "../store";
 import { AccountSwitcher } from "./Accounts";
@@ -8,6 +18,7 @@ const MAIN: [Section, LucideIcon][] = [
   ["instances", Boxes],
   ["browse", Compass],
   ["skins", Shirt],
+  ["screenshots", Images],
   ["friends", Users],
 ];
 const BOTTOM: [Section, LucideIcon][] = [

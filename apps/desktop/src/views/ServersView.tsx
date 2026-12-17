@@ -1,6 +1,6 @@
 import { useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { ArrowDown, ArrowUp, Pencil, Play, RefreshCw, Trash2 } from "lucide-react";
+import { ArrowDown, ArrowUp, Pencil, Play, RefreshCw, Star, Trash2 } from "lucide-react";
 import { api, type Instance, type Server, type ServerEdit } from "../lib/api";
 import { t } from "../lib/i18n";
 import { motdSpans } from "../lib/motd";
@@ -17,6 +17,13 @@ export function ServersView({ instance }: { instance: Instance }) {
   const setView = useUi((s) => s.setView);
   const { jobId, progress, run } = useJob();
   const [editing, setEditing] = useState<number | "new" | null>(null);
+  const favorites = useQuery({ queryKey: ["favoriteServers"], queryFn: api.listFavoriteServers });
+  const starred = (s: Server) =>
+    favorites.data?.some((f) => f.instanceId === instance.id && f.address === s.address) ?? false;
+  const star = useMutation({
+    mutationFn: (s: Server) => api.setFavoriteServer(instance.id, s.name, s.address, !starred(s)),
+    onSettled: () => void qc.invalidateQueries({ queryKey: ["favoriteServers"] }),
+  });
 
   const save = useMutation({
     mutationFn: (change: (rows: ServerEdit[]) => ServerEdit[]) =>
@@ -39,7 +46,7 @@ export function ServersView({ instance }: { instance: Instance }) {
       return rows;
     });
 
-  const error = servers.error ?? save.error ?? join.error;
+  const error = servers.error ?? save.error ?? join.error ?? star.error;
   const errorText = error && !String(error).includes("Cancelled") ? String(error) : null;
   const list = servers.data ?? [];
 
@@ -96,6 +103,14 @@ export function ServersView({ instance }: { instance: Instance }) {
                 {t("servers.join")}
               </Button>
               <div className="flex">
+                <IconButton
+                  label={t(starred(s) ? "servers.unstar" : "servers.star")}
+                  aria-pressed={starred(s)}
+                  className={starred(s) ? "text-accent" : ""}
+                  onClick={() => star.mutate(s)}
+                >
+                  <Star fill={starred(s) ? "currentColor" : "none"} />
+                </IconButton>
                 <IconButton label={t("servers.up")} disabled={i === 0} onClick={() => move(i, i - 1)}>
                   <ArrowUp />
                 </IconButton>
@@ -125,7 +140,7 @@ export function ServersView({ instance }: { instance: Instance }) {
   );
 }
 
-function ServerRow({ server }: { server: Server }) {
+export function ServerRow({ server }: { server: Server }) {
   const ping = useQuery({
     queryKey: ["ping", server.address],
     queryFn: () => api.pingServer(server.address),

@@ -63,6 +63,36 @@ export interface Server {
   icon: string | null;
 }
 
+/** A starred server, joined with `instanceId`. */
+export interface Favorite {
+  instanceId: number;
+  name: string;
+  address: string;
+}
+
+export interface Screenshot {
+  instanceId: number;
+  fileName: string;
+  /** Show with `convertFileSrc`; listing allows exactly these files. */
+  path: string;
+  /** Milliseconds since the epoch. */
+  takenAt: number;
+  size: number;
+}
+
+/** Java news or patch notes from Mojang's launcher feed. */
+export interface NewsItem {
+  id: string;
+  kind: "news" | "release" | "snapshot";
+  title: string;
+  /** YYYY-MM-DD */
+  date: string;
+  text: string;
+  image: string | null;
+  /** The article on minecraft.net (news only; patch notes open with `patchNotes`). */
+  url: string | null;
+}
+
 export interface ServerEdit {
   name: string;
   address: string;
@@ -727,6 +757,10 @@ export const api = {
   /** Into an existing instance (`into`) or a new empty folder (`newDir`). */
   importMrpack: (jobId: string, file: string, into: number | null, newDir: string | null) =>
     invoke<ImportResult>("import_mrpack", { jobId, file, into, newDir }),
+  searchModpacks: (query: string, offset = 0) => invoke<Hit[]>("search_modpacks", { query, offset }),
+  /** Downloads a Modrinth modpack's newest release into a new FluxWB instance. */
+  installModpack: (jobId: string, projectId: string) =>
+    invoke<ImportResult>("install_modpack", { jobId, projectId }),
   /** Copies dropped files into the instance (never replacing); recorded in a snapshot. */
   addFiles: (instanceId: number, paths: string[]) => invoke<BatchResult>("add_files", { instanceId, paths }),
   /** Changes whenever content files change, for noticing outside edits. */
@@ -778,6 +812,15 @@ export const api = {
   listServers: (instanceId: number) => invoke<Server[]>("list_servers", { instanceId }),
   saveServers: (instanceId: number, list: ServerEdit[]) => invoke<null>("save_servers", { instanceId, list }),
   pingServer: (address: string) => invoke<ServerStatus>("ping_server", { address }),
+  listFavoriteServers: () => invoke<Favorite[]>("list_favorite_servers"),
+  setFavoriteServer: (instanceId: number, name: string, address: string, favorite: boolean) =>
+    invoke<null>("set_favorite_server", { instanceId, name, address, favorite }),
+  minecraftNews: () => invoke<NewsItem[]>("minecraft_news"),
+  listScreenshots: () => invoke<Screenshot[]>("list_screenshots"),
+  trashScreenshot: (instanceId: number, fileName: string) =>
+    invoke<null>("trash_screenshot", { instanceId, fileName }),
+  /** One version's patch notes as HTML; show it through `Markdown`, which sanitizes. */
+  patchNotes: (id: string) => invoke<string>("patch_notes", { id }),
   /** Development builds only: Minecraft's demo mode with no account, to test launching. */
   launchDemo: (instanceId: number, jobId: string) => invoke<null>("launch_demo", { instanceId, jobId }),
   stopInstance: (instanceId: number) => invoke<null>("stop_instance", { instanceId }),

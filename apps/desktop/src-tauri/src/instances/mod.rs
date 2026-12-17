@@ -2,6 +2,7 @@
 //! deletes or renames the instance's files or the launcher's own records.
 
 mod detect;
+pub mod lock;
 pub mod managed;
 
 use std::fs;
@@ -297,7 +298,9 @@ pub fn set_instance_icon(db: State<Db>, id: i64, path: Option<String>) -> AppRes
 
 #[tauri::command]
 pub fn remove_instance(db: State<Db>, id: i64) -> AppResult<()> {
-    db.0.lock().unwrap().execute("DELETE FROM instances WHERE id = ?1", [id])?;
+    let conn = db.0.lock().unwrap();
+    conn.execute("DELETE FROM favorite_servers WHERE instance_id = ?1", [id])?;
+    conn.execute("DELETE FROM instances WHERE id = ?1", [id])?;
     Ok(())
 }
 

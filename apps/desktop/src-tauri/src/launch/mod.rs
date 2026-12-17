@@ -95,6 +95,27 @@ async fn version(root: &Path, id: &str) -> AppResult<Version> {
     Ok(serde_json::from_value(merged)?)
 }
 
+/// The version to launch for this Minecraft version and loader, installing the loader first if
+/// needed. Forge and NeoForge installers run with Mojang's Java for the Minecraft version.
+async fn version_id(
+    app: &AppHandle,
+    job: &Job,
+    mc: &str,
+    loader: Option<instances::Loader>,
+    loader_version: Option<&str>,
+) -> AppResult<String> {
+    let root = root(app);
+    match loader {
+        Some(l @ (instances::Loader::Forge | instances::Loader::NeoForge)) => {
+            let concurrency = db::with(app, settings::load)?.download_concurrency;
+            job.progress(0, 0, "Java");
+            let java = java(job, &root, &version(&root, mc).await?, concurrency).await?;
+            loader::install_with_installer(job, &root, mc, l, loader_version, &java).await
+        }
+        _ => loader::ensure(&root, mc, loader, loader_version).await,
+    }
+}
+
 struct Want {
     label: String,
     url: String,
@@ -423,7 +444,7 @@ pub async fn prepare_instance(app: AppHandle, instance_id: i64, job_id: String) 
         .ok_or_else(|| AppError::Invalid("Set this instance's Minecraft version first (Edit)".into()))?;
     let opts = db::with(&app, |c| options::effective(c, instance_id))?;
     let job = Job::start(&app, job_id);
-    let id = loader::ensure(&root(&app), &mc, meta.loader, meta.loader_version.as_deref()).await?;
+    let id = version_id(&app, &job, &mc, meta.loader, meta.loader_version.as_deref()).await?;
     let v = version(&root(&app), &id).await?;
     prepare(&app, &job, &v, &game_dir, opts.java_path.as_deref()).await?;
     Ok(())
@@ -499,7 +520,7 @@ async fn launch(
         .ok_or_else(|| AppError::Invalid("Set this instance's Minecraft version first (Edit)".into()))?;
     util::ensure_minecraft_closed(&game_dir)?;
     let job = Job::start(&app, job_id);
-    let id = loader::ensure(&root(&app), &mc, meta.loader, meta.loader_version.as_deref()).await?;
+    let id = version_id(&app, &job, &mc, meta.loader, meta.loader_version.as_deref()).await?;
     let v = version(&root(&app), &id).await?;
     // Files first: they download without an account, and the token is freshest last.
     let (java, mut vars) = prepare(&app, &job, &v, &game_dir, opts.java_path.as_deref()).await?;

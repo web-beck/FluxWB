@@ -311,6 +311,55 @@ pub fn has_quick_play(v: &crate::launch::meta::Version) -> bool {
         .is_some_and(|a| a.game.iter().any(|x| x.to_string().contains("quickPlayMultiplayer")))
 }
 
+/// A starred server and the instance it's joined with.
+#[derive(Debug, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct Favorite {
+    instance_id: i64,
+    name: String,
+    address: String,
+}
+
+#[tauri::command]
+pub fn list_favorite_servers(app: AppHandle) -> AppResult<Vec<Favorite>> {
+    db::with(&app, |c| {
+        let mut st = c.prepare(
+            "SELECT instance_id, name, address FROM favorite_servers
+             WHERE instance_id IN (SELECT id FROM instances) ORDER BY added_at",
+        )?;
+        let rows = st.query_map([], |r| {
+            Ok(Favorite { instance_id: r.get(0)?, name: r.get(1)?, address: r.get(2)? })
+        })?;
+        Ok(rows.collect::<Result<_, _>>()?)
+    })
+}
+
+#[tauri::command]
+pub fn set_favorite_server(
+    app: AppHandle,
+    instance_id: i64,
+    name: String,
+    address: String,
+    favorite: bool,
+) -> AppResult<()> {
+    db::with(&app, |c| {
+        if favorite {
+            split_address(&address)?;
+            c.execute(
+                "INSERT INTO favorite_servers (instance_id, address, name, added_at) VALUES (?1, ?2, ?3, ?4)
+                 ON CONFLICT (instance_id, address) DO UPDATE SET name = excluded.name",
+                (instance_id, &address, &name, crate::util::now()),
+            )?;
+        } else {
+            c.execute(
+                "DELETE FROM favorite_servers WHERE instance_id = ?1 AND address = ?2",
+                (instance_id, &address),
+            )?;
+        }
+        Ok(())
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

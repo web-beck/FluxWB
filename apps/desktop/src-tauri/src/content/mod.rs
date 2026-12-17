@@ -407,14 +407,17 @@ pub async fn list_content(
 /// Minecraft version or loader from what it finds.
 pub async fn load(app: &AppHandle, instance_id: i64, job: &Job, refresh: bool) -> AppResult<ContentList> {
     let root = db::with(app, |c| instances::path_of(c, instance_id))?;
-    let (app2, job2) = (app.clone(), job.clone());
+    let (app2, job2, dir) = (app.clone(), job.clone(), root.clone());
     let mut items =
-        tauri::async_runtime::spawn_blocking(move || scan_local(&app2.state::<Db>().0, &root, &job2))
+        tauri::async_runtime::spawn_blocking(move || scan_local(&app2.state::<Db>().0, &dir, &job2))
             .await
             .map_err(|e| AppError::Invalid(format!("scan failed: {e}")))??;
     job.progress(items.len(), items.len(), "");
 
     let (warning, offline) = identify(app, &mut items, refresh).await?;
+    if let Err(e) = instances::lock::write(&root, &items) {
+        crate::logs::error(format!("couldn't write content.lock.json: {e}"));
+    }
     let (mc, loader) = infer(&items);
     db::with(app, |c| instances::fill_missing(c, instance_id, mc, loader))?;
     Ok(ContentList { items, warning, offline })

@@ -11,7 +11,7 @@ import { Button } from "./ui";
 /** Play (downloading what's missing first) or Stop for the selected instance. */
 export function PlayButton({ instance }: { instance: Instance }) {
   const running = useGame((s) => s.running.has(instance.id));
-  const setView = useUi((s) => s.setView);
+  const { selectInstance, setView } = useUi();
   const [jobId, setJobId] = useState<string | null>(null);
   const progress = useJobProgress(jobId);
   const play = useMutation({
@@ -24,7 +24,10 @@ export function PlayButton({ instance }: { instance: Instance }) {
         setJobId(null);
       }
     },
-    onSuccess: () => setView("console"),
+    onSuccess: () => {
+      selectInstance(instance.id);
+      setView("console");
+    },
   });
   const stop = useMutation({ mutationFn: () => api.stopInstance(instance.id) });
   const error = play.error && !String(play.error).includes("Cancelled") ? String(play.error) : null;
