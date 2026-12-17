@@ -39,6 +39,15 @@ jobs:
           components: clippy
       - uses: swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2
 
+      # Fails fast (and without printing it) when the signing key secret is missing or mangled.
+      - name: Check the signing key secret
+        shell: bash
+        env:
+          KEY: ${{ secrets.TAURI_SIGNING_PRIVATE_KEY }}
+        run: |
+          [ -n "$KEY" ] || { echo "::error::TAURI_SIGNING_PRIVATE_KEY is empty: add it under Environment secrets of the release environment"; exit 1; }
+          printf %s "$KEY" | base64 -d 2>/dev/null | head -1 | grep -q "^untrusted comment:" || { echo "::error::TAURI_SIGNING_PRIVATE_KEY is not the full contents of the .key file"; exit 1; }
+
       - run: pnpm install --frozen-lockfile
       - run: pnpm lint && pnpm typecheck && pnpm test
       - run: cargo clippy --workspace --all-targets -- -D warnings && cargo test --workspace
