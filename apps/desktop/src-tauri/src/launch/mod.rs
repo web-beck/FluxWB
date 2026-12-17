@@ -574,6 +574,18 @@ async fn launch(
         pipe(&app, instance_id, err, true, secret.clone());
     }
     RUNNING.lock().unwrap().insert(instance_id, child);
+    crate::presence::playing(
+        instance_id,
+        crate::presence::Activity {
+            instance: meta.name.clone(),
+            mc_version: Some(mc.clone()),
+            loader: meta.loader.map(|l| format!("{l:?}").to_lowercase()),
+            server: match &quick_play {
+                Some(QuickPlay::Server { address }) => Some(address.clone()),
+                _ => None,
+            },
+        },
+    );
     STOPPED.lock().unwrap().remove(&instance_id);
     let started = Instant::now();
     let started_at = std::time::SystemTime::now();
@@ -602,6 +614,7 @@ async fn launch(
             }
         };
         logs::info(format!("Minecraft for instance {instance_id} exited with {status}"));
+        crate::presence::stopped(instance_id);
         if let Err(e) =
             db::with(&app2, |c| instances::played(c, instance_id, started.elapsed().as_secs() as i64))
         {

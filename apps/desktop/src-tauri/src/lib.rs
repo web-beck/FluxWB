@@ -15,6 +15,7 @@ mod logs;
 #[cfg(test)]
 mod mock_http;
 mod nbt;
+mod presence;
 mod presets;
 mod problems;
 mod recommend;
@@ -68,6 +69,7 @@ pub fn run() {
             app.manage(db::Db(Mutex::new(conn)));
             app.manage(dir);
             app.manage(jobs::Jobs::default());
+            presence::start(app.handle().clone());
             Ok(())
         })
         .invoke_handler(tauri::generate_handler![
@@ -81,6 +83,7 @@ pub fn run() {
             cloud::cloud_sessions,
             cloud::cloud_revoke_session,
             cloud::cloud_sign_out,
+            cloud::cloud_api,
             settings::get_settings,
             settings::save_settings,
             secrets::secret_status,

@@ -221,7 +221,9 @@ pub async fn add_account(app: AppHandle, job_id: String) -> AppResult<Account> {
             Poll::Done(t) => break t,
         }
     };
-    store(&app, &ep, tokens).await
+    let account = store(&app, &ep, tokens).await?;
+    crate::cloud::link_minecraft_later(&app);
+    Ok(account)
 }
 
 /// A Minecraft access token for the account, refreshing it (and the Microsoft token)

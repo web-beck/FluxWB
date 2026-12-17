@@ -207,10 +207,23 @@ async fn access_token(app: &AppHandle, force: bool) -> AppResult<String> {
 /// Sends an authenticated request; on a 401 refreshes once and retries, then gives up
 /// and signs out locally. Network errors leave the session alone (offline is fine).
 async fn authed(app: &AppHandle, method: reqwest::Method, path: &str) -> AppResult<Response> {
+    authed_json(app, method, path, None).await
+}
+
+async fn authed_json(
+    app: &AppHandle,
+    method: reqwest::Method,
+    path: &str,
+    body: Option<&serde_json::Value>,
+) -> AppResult<Response> {
     let url = format!("{}{path}", api_base());
     for attempt in 0..2 {
         let token = access_token(app, attempt > 0).await?;
-        let res = CLIENT.request(method.clone(), &url).bearer_auth(token).send().await?;
+        let mut req = CLIENT.request(method.clone(), &url).bearer_auth(token);
+        if let Some(b) = body {
+            req = req.json(b);
+        }
+        let res = req.send().await?;
         http::log_response(&res);
         if res.status() != StatusCode::UNAUTHORIZED {
             return http::check(res).await;
@@ -218,6 +231,84 @@ async fn authed(app: &AppHandle, method: reqwest::Method, path: &str) -> AppResu
     }
     forget(app)?;
     Err(expired())
+}
+
+/// The social API paths the UI may call through `cloud_api`; the token never leaves Rust.
+const SOCIAL_PATHS: [&str; 8] = [
+    "/api/v1/social",
+    "/api/v1/friends/",
+    "/api/v1/blocks/",
+    "/api/v1/users/search?",
+    "/api/v1/messages",
+    "/api/v1/me/username",
+    "/api/v1/me/privacy",
+    "/api/v1/me/minecraft",
+];
+
+fn social_path_ok(path: &str) -> bool {
+    SOCIAL_PATHS.iter().any(|p| path.starts_with(p))
+        && !path.contains("..")
+        && path.chars().all(|c| c.is_ascii_alphanumeric() || "/_-.?=&%:".contains(c))
+}
+
+/// Calls the FluxWB social API as the signed-in user. Returns the JSON reply (null when empty).
+#[tauri::command]
+pub async fn cloud_api(
+    app: AppHandle,
+    method: String,
+    path: String,
+    body: Option<serde_json::Value>,
+) -> AppResult<serde_json::Value> {
+    let method = match method.as_str() {
+        "GET" => reqwest::Method::GET,
+        "POST" => reqwest::Method::POST,
+        "PUT" => reqwest::Method::PUT,
+        "DELETE" => reqwest::Method::DELETE,
+        _ => return Err(AppError::Invalid("Unsupported method".into())),
+    };
+    if !social_path_ok(&path) {
+        return Err(AppError::Invalid("Not a FluxWB social path".into()));
+    }
+    let res = authed_json(&app, method, &path, body.as_ref()).await?;
+    let bytes = res.bytes().await?;
+    Ok(if bytes.is_empty() { serde_json::Value::Null } else { serde_json::from_slice(&bytes)? })
+}
+
+/// Links the active Minecraft account to the FluxWB account, so friends can find it. The game
+/// token goes to the FluxWB server once, which asks Minecraft whose it is and keeps only the
+/// name and UUID. Does nothing unless both accounts are signed in.
+pub async fn link_minecraft(app: &AppHandle) -> AppResult<()> {
+    let signed_in = db::with(app, stored_user)?.is_some();
+    let Some((uuid, _)) = db::with(app, crate::accounts::active_profile)? else { return Ok(()) };
+    if !signed_in {
+        return Ok(());
+    }
+    let token = crate::accounts::access_token(app, &uuid, false).await?;
+    authed_json(app, reqwest::Method::POST, "/api/v1/me/minecraft", Some(&json!({ "accessToken": token })))
+        .await?;
+    logs::info("linked the Minecraft account to the FluxWB account");
+    Ok(())
+}
+
+/// Runs `link_minecraft` in the background; a failure is only logged.
+pub fn link_minecraft_later(app: &AppHandle) {
+    let app = app.clone();
+    tauri::async_runtime::spawn(async move {
+        if let Err(e) = link_minecraft(&app).await {
+            logs::error(format!("couldn't link the Minecraft account: {e}"));
+        }
+    });
+}
+
+/// Whether a FluxWB account is signed in on this computer.
+pub fn signed_in(app: &AppHandle) -> bool {
+    db::with(app, stored_user).ok().flatten().is_some()
+}
+
+/// Sends presence; errors (offline, signed out) are the caller's to ignore.
+pub async fn send_presence(app: &AppHandle, body: &serde_json::Value) -> AppResult<()> {
+    authed_json(app, reqwest::Method::PUT, "/api/v1/presence", Some(body)).await?;
+    Ok(())
 }
 
 /// The signed-in FluxWB account, from this computer only (works offline).
@@ -257,6 +348,8 @@ pub async fn cloud_sign_in(app: AppHandle, job_id: String, provider: Option<Stri
         tokens.user.clone().ok_or_else(|| AppError::Api("The FluxWB server sent no account".into()))?;
     keep(&app, &tokens)?;
     logs::info("signed in to a FluxWB account");
+    link_minecraft_later(&app);
+    crate::presence::nudge();
     Ok(user)
 }
 
@@ -286,6 +379,8 @@ pub async fn cloud_revoke_session(app: AppHandle, id: String) -> AppResult<()> {
 /// Ends the session on the server if it can be reached, and always on this computer.
 #[tauri::command]
 pub async fn cloud_sign_out(app: AppHandle) -> AppResult<()> {
+    // Friends see this computer go offline now rather than after the timeout.
+    let _ = send_presence(&app, &json!({ "status": "offline" })).await;
     if let Some(rt) = secrets::load_long(REFRESH_KEY)? {
         let req =
             CLIENT.post(format!("{}/api/v1/session/logout", api_base())).json(&json!({ "refreshToken": rt }));
@@ -301,6 +396,18 @@ pub async fn cloud_sign_out(app: AppHandle) -> AppResult<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_social_paths_go_through_cloud_api() {
+        assert!(social_path_ok("/api/v1/social"));
+        assert!(social_path_ok("/api/v1/users/search?q=steve"));
+        assert!(social_path_ok("/api/v1/messages/0b6f-11?before=2026-12-17T10:00:00.000Z"));
+        assert!(!social_path_ok("/api/v1/me/sessions"), "sessions have their own commands");
+        assert!(!social_path_ok("/api/v1/session/refresh"));
+        assert!(!social_path_ok("/api/v1/friends/../session/logout"));
+        assert!(!social_path_ok("/api/v1/friends/x y"));
+        assert!(!social_path_ok("https://evil.example/api/v1/social"));
+    }
 
     #[test]
     fn login_url_names_only_known_providers() {
