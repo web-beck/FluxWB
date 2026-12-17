@@ -731,5 +731,18 @@
   "friends.error.not_friends": "You can only message friends.",
   "friends.error.not_found": "That person doesn't exist anymore.",
   "friends.searchHint": "Search by username or Minecraft name",
-  "friends.join.confirm": "Join {server} with {instance}? The server will see your Minecraft name and IP address."
+  "friends.join.confirm": "Join {server} with {instance}? The server will see your Minecraft name and IP address.",
+  "friends.report": "Report",
+  "friends.report.title": "Report message",
+  "friends.report.why": "Why are you reporting it?",
+  "friends.report.reason.harassment": "Harassment or bullying",
+  "friends.report.reason.inappropriate": "Inappropriate or sexual",
+  "friends.report.reason.scam": "Scam or phishing",
+  "friends.report.reason.spam": "Spam",
+  "friends.report.reason.other": "Something else",
+  "friends.report.note": "Anything else we should know? (optional)",
+  "friends.report.block": "Also block them",
+  "friends.report.fine": "FluxWB's admins will see this message and your note. The sender isn't told who reported it.",
+  "friends.report.done": "Reported. Thanks for telling us.",
+  "friends.report.doneBlocked": "Reported, and they're blocked."
 }

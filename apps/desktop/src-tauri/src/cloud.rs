@@ -234,12 +234,13 @@ async fn authed_json(
 }
 
 /// The social API paths the UI may call through `cloud_api`; the token never leaves Rust.
-const SOCIAL_PATHS: [&str; 8] = [
+const SOCIAL_PATHS: [&str; 9] = [
     "/api/v1/social",
     "/api/v1/friends/",
     "/api/v1/blocks/",
     "/api/v1/users/search?",
     "/api/v1/messages",
+    "/api/v1/reports",
     "/api/v1/me/username",
     "/api/v1/me/privacy",
     "/api/v1/me/minecraft",
@@ -417,6 +418,7 @@ mod tests {
     #[test]
     fn only_social_paths_go_through_cloud_api() {
         assert!(social_path_ok("/api/v1/social"));
+        assert!(social_path_ok("/api/v1/reports"));
         assert!(social_path_ok("/api/v1/users/search?q=steve"));
         assert!(social_path_ok("/api/v1/messages/0b6f-11?before=2026-12-17T10:00:00.000Z"));
         assert!(!social_path_ok("/api/v1/me/sessions"), "sessions have their own commands");

@@ -15,6 +15,7 @@ import { useJob } from "../hooks/useContent";
 import { useInstances } from "../hooks/useInstances";
 import { useUi } from "../store";
 import { ask } from "../components/ConfirmDialog";
+import { Modal } from "../components/Modal";
 import { Button, ErrorText, IconButton, Progress, Switch, inputClass } from "../components/ui";
 
 const call = api.cloudApi;
@@ -94,6 +95,7 @@ function SocialPanel({ accountId }: { accountId: string }) {
   });
   const [chatId, setChatId] = useState<string | null>(null);
   const [error, setError] = useState<unknown>(null);
+  const [notice, setNotice] = useState<string | null>(null);
   const refresh = () => qc.invalidateQueries({ queryKey: ["social"] });
   const act = useMutation({
     mutationFn: (f: () => Promise<unknown>) => f(),
@@ -181,6 +183,11 @@ function SocialPanel({ accountId }: { accountId: string }) {
                 onSuccess: () => setChatId(null),
               });
             }}
+            onReported={(blocked) => {
+              setNotice(t(blocked ? "friends.report.doneBlocked" : "friends.report.done"));
+              if (blocked) setChatId(null);
+              void refresh();
+            }}
             onBlock={async () => {
               if (!(await ask(t("friends.block.confirm", { name: display(chatWith) }), { kind: "warning" })))
                 return;
@@ -191,6 +198,11 @@ function SocialPanel({ accountId }: { accountId: string }) {
           />
         ) : (
           <Settings social={s} act={(f) => act.mutate(f)} />
+        )}
+        {notice && (
+          <p role="status" className="mx-auto max-w-2xl px-6 pb-4 text-xs text-muted">
+            {notice}
+          </p>
         )}
         {errorText(error) && (
           <div className="mx-auto max-w-2xl px-6 pb-4">
@@ -274,12 +286,14 @@ function Chat({
   onClose,
   onRemove,
   onBlock,
+  onReported,
 }: {
   accountId: string;
   friend: Friend;
   onClose: () => void;
   onRemove: () => void;
   onBlock: () => void;
+  onReported: (blocked: boolean) => void;
 }) {
   const qc = useQueryClient();
   const key = ["social", accountId, "messages", friend.id];
@@ -289,6 +303,7 @@ function Chat({
     refetchInterval: 5_000,
   });
   const [text, setText] = useState("");
+  const [reporting, setReporting] = useState<Message | null>(null);
   const send = useMutation({
     mutationFn: (body: string) => call<Message>("POST", `/messages${rel(friend.id)}`, { body }),
     onSuccess: () => setText(""),
@@ -338,13 +353,22 @@ function Chat({
           </li>
         )}
         {messages.data?.map((m) => (
-          <li key={m.id} className={`flex ${m.mine ? "justify-end" : ""}`}>
+          <li key={m.id} className={`group flex items-center gap-2 ${m.mine ? "justify-end" : ""}`}>
             <div
               className={`max-w-[75%] rounded-lg px-3 py-1.5 text-sm break-words whitespace-pre-wrap ${m.mine ? "bg-accent text-accent-fg" : "bg-raised"}`}
               title={new Date(m.createdAt).toLocaleString()}
             >
               {m.body}
             </div>
+            {!m.mine && (
+              <button
+                type="button"
+                onClick={() => setReporting(m)}
+                className="text-xs text-muted underline opacity-0 group-hover:opacity-100 hover:text-fg focus-visible:opacity-100"
+              >
+                {t("friends.report")}
+              </button>
+            )}
           </li>
         ))}
       </ol>
@@ -368,12 +392,95 @@ function Chat({
           <Send />
         </IconButton>
       </form>
+      <ReportDialog
+        message={reporting}
+        onClose={() => setReporting(null)}
+        onDone={(blocked) => {
+          setReporting(null);
+          onReported(blocked);
+        }}
+      />
       {errorText(messages.error ?? send.error) && (
         <div className="px-5 pb-3">
           <ErrorText>{errorText(messages.error ?? send.error)}</ErrorText>
         </div>
       )}
     </div>
+  );
+}
+
+const REASONS = ["harassment", "inappropriate", "scam", "spam", "other"] as const;
+
+/** Sends a received message to the FluxWB admins, optionally blocking the sender. */
+function ReportDialog({
+  message,
+  onClose,
+  onDone,
+}: {
+  message: Message | null;
+  onClose: () => void;
+  onDone: (blocked: boolean) => void;
+}) {
+  const [reason, setReason] = useState<(typeof REASONS)[number]>("harassment");
+  const [note, setNote] = useState("");
+  const [block, setBlock] = useState(true);
+  const report = useMutation({
+    mutationFn: (m: Message) => call("POST", "/reports", { messageId: m.id, reason, note, block }),
+    onSuccess: () => {
+      setNote("");
+      onDone(block);
+    },
+  });
+  return (
+    <Modal open={message !== null} onClose={onClose} title={t("friends.report.title")}>
+      <form
+        className="space-y-3 text-sm"
+        onSubmit={(e) => {
+          e.preventDefault();
+          if (message) report.mutate(message);
+        }}
+      >
+        <blockquote className="max-h-40 overflow-y-auto rounded-md border-l-2 border-accent bg-raised px-3 py-2 break-words whitespace-pre-wrap">
+          {message?.body}
+        </blockquote>
+        <label className="block space-y-1">
+          <span className="text-xs text-muted">{t("friends.report.why")}</span>
+          <select
+            className={inputClass}
+            value={reason}
+            onChange={(e) => setReason(e.target.value as (typeof REASONS)[number])}
+          >
+            {REASONS.map((r) => (
+              <option key={r} value={r}>
+                {t(`friends.report.reason.${r}`)}
+              </option>
+            ))}
+          </select>
+        </label>
+        <label className="block space-y-1">
+          <span className="text-xs text-muted">{t("friends.report.note")}</span>
+          <textarea
+            className={inputClass}
+            rows={3}
+            maxLength={500}
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+          />
+        </label>
+        <label className="flex items-center gap-2">
+          <input type="checkbox" checked={block} onChange={(e) => setBlock(e.target.checked)} />
+          {t("friends.report.block")}
+        </label>
+        <p className="text-xs text-muted">{t("friends.report.fine")}</p>
+        {errorText(report.error) && <ErrorText>{errorText(report.error)}</ErrorText>}
+        <div className="flex justify-end gap-2">
+          <Button onClick={onClose}>{t("action.cancel")}</Button>
+          <Button type="submit" variant="primary" disabled={report.isPending}>
+            {t("friends.report")}
+          </Button>
+        </div>
+      </form>
+    </Modal>
   );
 }
 
