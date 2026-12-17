@@ -125,6 +125,10 @@ pub(crate) fn split_address(address: &str) -> AppResult<(String, u16)> {
     let address = address.trim();
     let (host, port) = if let Some(rest) = address.strip_prefix('[') {
         let (host, after) = rest.split_once(']').ok_or_else(bad)?;
+        // Brackets hold an IPv6 address, followed by nothing or a port.
+        if host.parse::<std::net::Ipv6Addr>().is_err() || !(after.is_empty() || after.starts_with(':')) {
+            return Err(bad());
+        }
         (host, after.strip_prefix(':'))
     } else {
         match address.rsplit_once(':') {
@@ -319,7 +323,16 @@ mod tests {
         assert_eq!(split_address("[::1]:7").unwrap(), ("::1".into(), 7));
         assert_eq!(split_address("::1").unwrap(), ("::1".into(), 25565));
         assert!(split_address("host:abc").is_err() && split_address(":1").is_err());
-        for odd in ["--demo", "-x.example", "a b.example", "evil.example --demo", "x\n.example"] {
+        for odd in [
+            "[evil.example] other.example",
+            "[::1]junk",
+            "[evil.example]:25565",
+            "--demo",
+            "-x.example",
+            "a b.example",
+            "evil.example --demo",
+            "x\n.example",
+        ] {
             assert!(split_address(odd).is_err(), "{odd}");
         }
     }

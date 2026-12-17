@@ -426,12 +426,24 @@ function Settings({ social, act }: { social: Social; act: (f: () => Promise<unkn
   const [username, setUsername] = useState(social.me.username ?? "");
   const [privacy, setLocalPrivacy] = useState(social.me.privacy);
   const writes = useRef<Promise<unknown>>(Promise.resolve());
+  const saved = useRef(social.me.privacy);
   const setPrivacy = (change: Partial<Privacy>) => {
     const next = { ...privacy, ...change };
     setLocalPrivacy(next);
     // One write at a time, each carrying every setting, so a quick second change can't undo the first.
     act(
-      () => (writes.current = writes.current.catch(() => null).then(() => call("PUT", "/me/privacy", next))),
+      () =>
+        (writes.current = writes.current
+          .catch(() => null)
+          .then(() => call("PUT", "/me/privacy", next))
+          .then(
+            () => void (saved.current = next),
+            (e: unknown) => {
+              // Show what the server still has, not a setting that didn't save.
+              setLocalPrivacy(saved.current);
+              throw e;
+            },
+          )),
     );
   };
   const row = "flex items-center justify-between gap-4 py-2.5 text-sm";
