@@ -34,6 +34,17 @@ pub fn playing(instance_id: i64, a: Activity) {
     nudge();
 }
 
+/// The server address friends may see: named public servers only. An IP address or a local name
+/// could point at someone's home, so those aren't shared.
+pub fn shareable_server(address: &str) -> Option<String> {
+    let (host, _) = crate::servers::split_address(address).ok()?;
+    let host = host.to_ascii_lowercase();
+    let local = host.parse::<std::net::IpAddr>().is_ok()
+        || !host.contains('.')
+        || [".local", ".lan", ".home", ".internal", ".localhost"].iter().any(|s| host.ends_with(s));
+    (!local).then(|| address.trim().to_string())
+}
+
 pub fn stopped(instance_id: i64) {
     PLAYING.lock().unwrap().remove(&instance_id);
     nudge();
@@ -69,6 +80,17 @@ pub fn start(app: AppHandle) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn only_named_public_servers_are_shared() {
+        assert_eq!(shareable_server("mc.hypixel.net").as_deref(), Some("mc.hypixel.net"));
+        assert_eq!(shareable_server("play.example.org:25570").as_deref(), Some("play.example.org:25570"));
+        for private in
+            ["192.168.1.20", "203.0.113.5:25565", "[::1]:25565", "localhost", "box.local", "nas.lan"]
+        {
+            assert_eq!(shareable_server(private), None, "{private}");
+        }
+    }
 
     #[test]
     fn reports_the_latest_game_or_the_launcher() {

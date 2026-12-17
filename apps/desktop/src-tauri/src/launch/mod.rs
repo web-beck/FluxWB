@@ -581,7 +581,7 @@ async fn launch(
             mc_version: Some(mc.clone()),
             loader: meta.loader.map(|l| format!("{l:?}").to_lowercase()),
             server: match &quick_play {
-                Some(QuickPlay::Server { address }) => Some(address.clone()),
+                Some(QuickPlay::Server { address }) => crate::presence::shareable_server(address),
                 _ => None,
             },
         },

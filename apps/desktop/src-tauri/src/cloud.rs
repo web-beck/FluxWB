@@ -246,8 +246,11 @@ const SOCIAL_PATHS: [&str; 8] = [
 ];
 
 fn social_path_ok(path: &str) -> bool {
+    // No escapes before the query: URL parsing turns %2e%2e into .. and would leave the list.
+    let route = path.split('?').next().unwrap_or_default();
     SOCIAL_PATHS.iter().any(|p| path.starts_with(p))
-        && !path.contains("..")
+        && !route.contains("..")
+        && !route.contains('%')
         && path.chars().all(|c| c.is_ascii_alphanumeric() || "/_-.?=&%:".contains(c))
 }
 
@@ -274,18 +277,32 @@ pub async fn cloud_api(
     Ok(if bytes.is_empty() { serde_json::Value::Null } else { serde_json::from_slice(&bytes)? })
 }
 
-/// Links the active Minecraft account to the FluxWB account, so friends can find it. The game
-/// token goes to the FluxWB server once, which asks Minecraft whose it is and keeps only the
-/// name and UUID. Does nothing unless both accounts are signed in.
+/// Links the active Minecraft account to the FluxWB account, so friends can find it. Ownership is
+/// proved the way game servers check players: the app joins Mojang's session server with a code
+/// from the FluxWB server, which then asks Mojang to confirm. The game token goes only to Mojang.
+/// Does nothing unless both accounts are signed in.
 pub async fn link_minecraft(app: &AppHandle) -> AppResult<()> {
+    #[derive(Deserialize)]
+    #[serde(rename_all = "camelCase")]
+    struct Challenge {
+        server_id: String,
+    }
     let signed_in = db::with(app, stored_user)?.is_some();
-    let Some((uuid, _)) = db::with(app, crate::accounts::active_profile)? else { return Ok(()) };
+    let Some((uuid, name)) = db::with(app, crate::accounts::active_profile)? else { return Ok(()) };
     if !signed_in {
         return Ok(());
     }
+    let challenge: Challenge =
+        authed_json(app, reqwest::Method::GET, "/api/v1/me/minecraft/challenge", None).await?.json().await?;
     let token = crate::accounts::access_token(app, &uuid, false).await?;
-    authed_json(app, reqwest::Method::POST, "/api/v1/me/minecraft", Some(&json!({ "accessToken": token })))
+    let joined = CLIENT
+        .post("https://sessionserver.mojang.com/session/minecraft/join")
+        .json(&json!({ "accessToken": token, "selectedProfile": uuid.replace('-', ""), "serverId": challenge.server_id }))
+        .send()
         .await?;
+    http::check(joined).await?;
+    let body = json!({ "username": name, "serverId": challenge.server_id });
+    authed_json(app, reqwest::Method::POST, "/api/v1/me/minecraft", Some(&body)).await?;
     logs::info("linked the Minecraft account to the FluxWB account");
     Ok(())
 }
@@ -406,6 +423,9 @@ mod tests {
         assert!(!social_path_ok("/api/v1/session/refresh"));
         assert!(!social_path_ok("/api/v1/friends/../session/logout"));
         assert!(!social_path_ok("/api/v1/friends/x y"));
+        assert!(!social_path_ok("/api/v1/friends/%2e%2e/me/sessions"));
+        assert!(!social_path_ok("/api/v1/friends/.%2E/me/sessions"));
+        assert!(social_path_ok("/api/v1/users/search?q=a%20b"), "escapes are fine in the query");
         assert!(!social_path_ok("https://evil.example/api/v1/social"));
     }
 
