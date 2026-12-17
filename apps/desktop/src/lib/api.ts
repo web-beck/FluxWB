@@ -489,6 +489,51 @@ export interface CloudSession {
   lastUsedAt: string | null;
 }
 
+/** Someone on the FluxWB social API: only these fields are ever shown about other people. */
+export interface SocialPerson {
+  id: string;
+  username: string | null;
+  minecraftName: string | null;
+  minecraftUuid: string | null;
+}
+export interface Presence {
+  status: "online" | "in_game" | "offline";
+  instance?: string | null;
+  mcVersion?: string | null;
+  loader?: string | null;
+  server?: string | null;
+  lastSeen: string | null;
+}
+export interface Friend extends SocialPerson {
+  since: string;
+  presence: Presence;
+  unread: number;
+}
+export interface Privacy {
+  appearOffline: boolean;
+  hideInstance: boolean;
+  hideServer: boolean;
+  friendRequests: "everyone" | "friends_of_friends" | "nobody";
+}
+export interface Social {
+  me: SocialPerson & { privacy: Privacy };
+  friends: Friend[];
+  incoming: SocialPerson[];
+  outgoing: SocialPerson[];
+  blocked: SocialPerson[];
+}
+export interface SearchHit extends SocialPerson {
+  friends: boolean;
+  outgoing: boolean;
+  incoming: boolean;
+}
+export interface Message {
+  id: string;
+  mine: boolean;
+  body: string;
+  createdAt: string;
+}
+
 export type SkinModel = "classic" | "slim";
 export interface SkinPalette {
   name: string;
@@ -696,6 +741,9 @@ export const api = {
   cloudSessions: () => invoke<CloudSession[]>("cloud_sessions"),
   cloudRevokeSession: (id: string) => invoke<null>("cloud_revoke_session", { id }),
   cloudSignOut: () => invoke<null>("cloud_sign_out"),
+  /** The FluxWB social API as the signed-in user; `path` is under /api/v1. */
+  cloudApi: <T>(method: "GET" | "POST" | "PUT" | "DELETE", path: string, body?: unknown) =>
+    invoke<T>("cloud_api", { method, path: `/api/v1${path}`, body: body ?? null }),
   /** Downloads what's missing, then starts the game with the active account. */
   launchInstance: (instanceId: number, jobId: string, quickPlay: QuickPlay | null = null) =>
     invoke<null>("launch_instance", { instanceId, jobId, quickPlay }),
