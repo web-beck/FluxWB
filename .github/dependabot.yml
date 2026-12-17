@@ -1,0 +1,7 @@
+version: 2
+updates:
+  # Keeps the release workflow's pinned action commits current.
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
