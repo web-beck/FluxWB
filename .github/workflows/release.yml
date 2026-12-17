@@ -60,8 +60,8 @@ jobs:
           git fetch --force origin "refs/tags/${GITHUB_REF_NAME}:refs/tags/${GITHUB_REF_NAME}"
           { echo "body<<NOTES_END"; git tag -l --format="%(contents)" "$GITHUB_REF_NAME"; echo "NOTES_END"; } >> "$GITHUB_OUTPUT"
 
-      # Builds the installers and signs the update files with the key from the repo's secrets. The draft
-      # release gets latest.json, which installed apps read once the release is published.
+      # Builds the installers and signs the update files with the release environment's key, into a
+      # draft release with latest.json. The publish job makes it live once every build has passed.
       - uses: tauri-apps/tauri-action@84b9d35b5fc46c1e45415bdb6144030364f7ebc5 # v0
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -76,3 +76,14 @@ jobs:
           releaseDraft: true
           includeUpdaterJson: true
           updaterJsonPreferNsis: true
+
+  # Both builds passed: publish the draft as the latest release, which installed apps then update to.
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - run: gh release edit "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" --draft=false --latest
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
